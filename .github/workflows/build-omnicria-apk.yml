@@ -111,6 +111,20 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: ./gradlew --no-daemon --stacktrace assembleDebug
 
+      - name: Package extracted source for inspection
+        run: |
+          rm -f source/debug.keystore
+          zip -qr OmniCria-extracted-source.zip source \
+            -x "source/**/build/*" "source/**/.gradle/*" "source/**/node_modules/*"
+
+      - name: Upload extracted source
+        uses: actions/upload-artifact@v4
+        with:
+          name: OmniCria-Extracted-Source
+          path: OmniCria-extracted-source.zip
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Collect APK files
         run: |
           mkdir -p dist
