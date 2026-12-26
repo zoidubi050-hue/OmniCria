@@ -1,0 +1,114 @@
+name: Build OmniCria APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-omnicria-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compile Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install common Android SDK platforms
+        run: |
+          sdkmanager --install \
+            "platforms;android-34" \
+            "platforms;android-35" \
+            "platforms;android-36" \
+            "build-tools;34.0.0" \
+            "build-tools;35.0.0" \
+            "build-tools;36.0.0"
+
+      - name: Extract source archive
+        run: |
+          ARCHIVE="untitled-26-de-dez-de-2026-11-31-54.zip"
+          test -f "$ARCHIVE" || { echo "::error::Source ZIP not found: $ARCHIVE"; exit 1; }
+          mkdir -p source
+          unzip -q "$ARCHIVE" -d source
+          echo "Extracted files:"
+          find source -maxdepth 3 -type f | head -80
+
+      - name: Build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          FLUTTER_PROJECT="$(find source -name pubspec.yaml -type f -print -quit || true)"
+          if [[ -n "$FLUTTER_PROJECT" ]]; then
+            PROJECT_DIR="$(dirname "$FLUTTER_PROJECT")"
+            echo "Detected Flutter project: $PROJECT_DIR"
+            echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+            echo "BUILD_KIND=flutter" >> "$GITHUB_ENV"
+          else
+            GRADLE_WRAPPER="$(find source -type f -name gradlew -print -quit || true)"
+            if [[ -n "$GRADLE_WRAPPER" ]]; then
+              PROJECT_DIR="$(dirname "$GRADLE_WRAPPER")"
+              echo "Detected Gradle Android project: $PROJECT_DIR"
+              chmod +x "$GRADLE_WRAPPER"
+              echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+              echo "BUILD_KIND=gradle-wrapper" >> "$GITHUB_ENV"
+            else
+              echo "::error::No Flutter pubspec.yaml or Gradle wrapper (gradlew) found in the ZIP."
+              echo "Project files:"
+              find source -maxdepth 5 -type f | head -250
+              exit 1
+            fi
+          fi
+
+      - name: Install Flutter
+        if: env.BUILD_KIND == 'flutter'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Compile Flutter APK
+        if: env.BUILD_KIND == 'flutter'
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          flutter pub get
+          flutter build apk --debug
+
+      - name: Compile Gradle APK
+        if: env.BUILD_KIND == 'gradle-wrapper'
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Collect APK files
+        run: |
+          mkdir -p dist
+          find source -type f -name "*.apk" -print -exec cp {} dist/ \;
+          if ! find dist -maxdepth 1 -type f -name "*.apk" | grep -q .; then
+            echo "::error::The build finished without producing an APK."
+            exit 1
+          fi
+          ls -lh dist
+          sha256sum dist/*.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OmniCria-APK
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 14
