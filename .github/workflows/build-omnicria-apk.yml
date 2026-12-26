@@ -77,6 +77,10 @@ jobs:
             fi
           fi
 
+      - name: Add standalone Firebase App Check setup
+        if: env.BUILD_KIND == 'gradle-wrapper'
+        run: git apply .github/patches/omnicria-appcheck-debug.patch
+
       - name: Install Flutter
         if: env.BUILD_KIND == 'flutter'
         uses: subosito/flutter-action@v2
