@@ -91,6 +91,21 @@ jobs:
           flutter pub get
           flutter build apk --debug
 
+      - name: Generate missing debug keystore
+        if: env.BUILD_KIND == 'gradle-wrapper'
+        run: |
+          if [[ ! -f source/debug.keystore ]]; then
+            keytool -genkeypair -v \
+              -keystore source/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Compile Gradle APK
         if: env.BUILD_KIND == 'gradle-wrapper'
         working-directory: ${{ env.PROJECT_DIR }}
