@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/build-omnicria-apk.yml"
+      - "untitled-*.zip"
   workflow_dispatch:
 
 permissions:
@@ -41,20 +42,28 @@ jobs:
             "build-tools;35.0.0" \
             "build-tools;36.0.0"
 
-      - name: Extract source archive
-        run: |
-          ARCHIVE="untitled-26-de-dez-de-2026-11-31-54.zip"
-          test -f "$ARCHIVE" || { echo "::error::Source ZIP not found: $ARCHIVE"; exit 1; }
-          mkdir -p source
-          unzip -q "$ARCHIVE" -d source
-          echo "Extracted files:"
-          find source -maxdepth 3 -type f | head -80
-
-      - name: Build APK
+      - name: Select and extract newest source archive
         shell: bash
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          archives=(untitled-*.zip)
+          if (( ${#archives[@]} == 0 )); then
+            echo "::error::No untitled-*.zip source archive found in repository root."
+            exit 1
+          fi
+          ARCHIVE="$(ls -1t -- "${archives[@]}" | head -n 1)"
+          echo "Selected source archive: $ARCHIVE"
+          echo "SOURCE_ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
+          mkdir -p source
+          unzip -q "$ARCHIVE" -d source
+          echo "Extracted files:"
+          find source -maxdepth 3 -type f | head -100
 
+      - name: Detect Android project
+        shell: bash
+        run: |
+          set -euo pipefail
           FLUTTER_PROJECT="$(find source -name pubspec.yaml -type f -print -quit || true)"
           if [[ -n "$FLUTTER_PROJECT" ]]; then
             PROJECT_DIR="$(dirname "$FLUTTER_PROJECT")"
@@ -77,9 +86,18 @@ jobs:
             fi
           fi
 
-      - name: Add standalone Firebase App Check setup
+      - name: Apply standalone Firebase App Check setup when needed
         if: env.BUILD_KIND == 'gradle-wrapper'
-        run: git apply .github/patches/omnicria-appcheck-debug.patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          PATCH=".github/patches/omnicria-appcheck-debug.patch"
+          if git apply --check "$PATCH" >/dev/null 2>&1; then
+            git apply "$PATCH"
+            echo "Applied standalone Firebase App Check setup."
+          else
+            echo "Patch does not match this source revision; continuing with the uploaded App Check implementation."
+          fi
 
       - name: Install Flutter
         if: env.BUILD_KIND == 'flutter'
@@ -119,7 +137,7 @@ jobs:
         run: |
           rm -f source/debug.keystore
           zip -qr OmniCria-extracted-source.zip source \
-            -x "source/**/build/*" "source/**/.gradle/*" "source/**/node_modules/*"
+            -x "source/**/build/*" "source/**/.gradle/*" "source/**/node_modules/*" "source/**/local.properties"
 
       - name: Upload extracted source
         uses: actions/upload-artifact@v4
