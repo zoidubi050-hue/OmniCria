@@ -61,6 +61,22 @@ jobs:
           echo "Extracted files:"
           find source -maxdepth 3 -type f | head -100
 
+      - name: Preserve exact source ZIP and extracted project for verification
+        if: always()
+        run: |
+          mkdir -p diagnostics
+          cp "$SOURCE_ARCHIVE" diagnostics/OmniCria-original-source.zip
+          zip -qr diagnostics/OmniCria-extracted-source.zip source \
+            -x "source/**/build/*" "source/**/.gradle/*" "source/**/node_modules/*"
+      - name: Upload source verification bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OmniCria-Source-Verification
+          path: diagnostics/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Detect Android project
         shell: bash
         run: |
