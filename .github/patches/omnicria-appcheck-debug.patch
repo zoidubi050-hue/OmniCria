@@ -265,6 +265,6 @@ index 08cb4c4..715f255 100644
 +                }
 +
                  IconButton(
-                    onClick = onNewSession,
-                    modifier = Modifier.testTag("new_session_button"),
+                     onClick = onNewSession,
+                     modifier = Modifier.testTag("new_session_button"),
                 ) {
