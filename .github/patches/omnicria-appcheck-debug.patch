@@ -198,11 +198,15 @@ diff --git a/source/app/src/main/java/com/example/ai/AppCheckInit.kt b/source/ap
              }
  
              if (appCheckProviderInstalled.compareAndSet(false, true)) {
-@@ -55,4 +60,4 @@
+@@ -55,8 +60,8 @@
         } else {
 -            if (appCheckProviderInstalled.get()) return
 +            if (appCheckProviderInstalled.get()) return null
             val resId = context.resources.getIdentifier(
+                RECAPTCHA_SITE_KEY_RES,
+                "string",
+                context.packageName
+            )
             if (resId != 0) {
 @@ -78,6 +84,7 @@
      } catch (e: Exception) {
