@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/build-omnicria-apk.yml"
+      - ".github/patches/omnicria-appcheck-debug.patch"
       - "untitled-*.zip"
   workflow_dispatch:
 
@@ -92,12 +93,12 @@ jobs:
         run: |
           set -euo pipefail
           PATCH=".github/patches/omnicria-appcheck-debug.patch"
-          if git apply --check "$PATCH" >/dev/null 2>&1; then
-            git apply "$PATCH"
-            echo "Applied standalone Firebase App Check setup."
-          else
-            echo "Patch does not match this source revision; continuing with the uploaded App Check implementation."
+          if ! git apply --check "$PATCH"; then
+            echo "::error::Firebase App Check setup patch does not match the extracted source. Refusing to build an APK without the setup screen."
+            exit 1
           fi
+          git apply "$PATCH"
+          echo "Applied standalone Firebase App Check setup and reusable toolbar entry."
 
       - name: Install Flutter
         if: env.BUILD_KIND == 'flutter'
