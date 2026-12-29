@@ -1,74 +1,8 @@
-diff --git a/source/app/src/main/java/com/example/ai/AppCheckInit.kt b/source/app/src/main/java/com/example/ai/AppCheckInit.kt
-index abbe389..a6daf7e 100644
---- a/source/app/src/main/java/com/example/ai/AppCheckInit.kt
-+++ b/source/app/src/main/java/com/example/ai/AppCheckInit.kt
-@@ -8,6 +8,7 @@ import com.google.firebase.FirebaseApp
- import com.google.firebase.appcheck.FirebaseAppCheck
- import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
- import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
-+import java.util.UUID
- 
- private const val TAG = "AppCheckInit"
- 
-@@ -16,29 +17,30 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
- private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
- private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
- 
--fun configureAppCheck(context: Context, intent: Intent?) {
-+fun configureAppCheck(context: Context, intent: Intent?): String? {
-+    var debugTokenForUi: String? = null
-     try {
-         if (FirebaseApp.getApps(context).isEmpty()) {
-             FirebaseApp.initializeApp(context)
-         }
- 
-         if (BuildConfig.DEBUG) {
--            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
--
--            if (!debugToken.isNullOrEmpty()) {
--                val persistenceKey = FirebaseApp.getInstance().persistenceKey
--                val prefs = context.getSharedPreferences(
--                    "$DEBUG_STORE_PREFIX$persistenceKey",
--                    Context.MODE_PRIVATE
--                )
--                // Synchronous commit is required so the secret is persisted before provider initialization.
--                prefs.edit()
--                    .putString(DEBUG_SECRET_KEY, debugToken)
--                    .commit()
--                Log.d(TAG, "App Check debug secret configured successfully.")
--            } else {
--                Log.w(TAG, "No debug token found in Intent extra.")
--            }
-+            val persistenceKey = FirebaseApp.getInstance().persistenceKey
-+            val prefs = context.getSharedPreferences(
-+                "$DEBUG_STORE_PREFIX$persistenceKey",
-+                Context.MODE_PRIVATE
-+            )
-+            val tokenFromIntent = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.takeIf { it.isNotBlank() }
-+            val tokenAlreadyStored = prefs.getString(DEBUG_SECRET_KEY, null)?.takeIf { it.isNotBlank() }
-+            // A standalone APK does not receive AI Studio's launch-intent token. Create a local
-+            // debug token instead and persist it before installing the Firebase provider.
-+            val debugToken = tokenFromIntent ?: tokenAlreadyStored ?: UUID.randomUUID().toString()
-+            // Synchronous commit is required so the secret is persisted before provider initialization.
-+            prefs.edit()
-+                .putString(DEBUG_SECRET_KEY, debugToken)
-+                .commit()
-+            debugTokenForUi = debugToken
-+            Log.d(TAG, "App Check debug secret configured for this installation.")
- 
-             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                 DebugAppCheckProviderFactory.getInstance()
-@@ -67,4 +69,5 @@ fun configureAppCheck(context: Context, intent: Intent?) {
-     } catch (e: Exception) {
-         Log.e(TAG, "Failed to initialize Firebase App Check", e)
-     }
-+    return debugTokenForUi
- }
 diff --git a/source/app/src/main/java/com/example/MainActivity.kt b/source/app/src/main/java/com/example/MainActivity.kt
-index b9a65e5..2f80d12 100644
+index 255990d..f7002e7 100644
 --- a/source/app/src/main/java/com/example/MainActivity.kt
 +++ b/source/app/src/main/java/com/example/MainActivity.kt
-@@ -1,30 +1,129 @@
+@@ -1,10 +1,29 @@
  package com.example
  
 +import android.content.ClipData
@@ -97,12 +31,14 @@ index b9a65e5..2f80d12 100644
 +import androidx.compose.ui.unit.dp
  import androidx.lifecycle.viewmodel.compose.viewModel
  import com.example.ai.configureAppCheck
- import com.example.ui.OmniCriaStudioScreen
+ import com.example.background.OmniCriaTaskCoordinator
+@@ -12,23 +31,106 @@ import com.example.ui.OmniCriaStudioScreen
  import com.example.ui.OmniCriaViewModel
  import com.example.ui.theme.OmniCriaTheme
  
 +private const val APPCHECK_SETUP_PREFS = "omnicria_appcheck_setup"
-+private const val APPCHECK_TOKEN_REGISTERED = "debug_token_registered"
++// Version the preference so an old dismissal cannot hide the restored setup screen.
++private const val APPCHECK_TOKEN_REGISTERED = "debug_token_registered_v2"
 +private const val FIREBASE_APPCHECK_URL =
 +    "https://console.firebase.google.com/project/gen-lang-client-0073218559/appcheck"
 +
@@ -110,37 +46,45 @@ index b9a65e5..2f80d12 100644
      override fun onCreate(savedInstanceState: Bundle?) {
          super.onCreate(savedInstanceState)
  
--        // STEP 1: Configure App Check with launch intent before any UI, ViewModels, or Firebase operations.
--        configureAppCheck(this, intent)
-+        // Configure App Check before any UI, ViewModels, or Firebase operations.
+-        // STEP 1: Initialize background task coordinator & notification channels early.
+         OmniCriaTaskCoordinator.init(applicationContext)
 +        val appCheckDebugToken = configureAppCheck(this, intent)
 +        val tokenAlreadyRegistered = getSharedPreferences(
 +            APPCHECK_SETUP_PREFS,
 +            Context.MODE_PRIVATE
 +        ).getBoolean(APPCHECK_TOKEN_REGISTERED, false)
  
--        // STEP 2: Enable full edge-to-edge rendering.
+-        // STEP 2: Configure App Check with launch intent before any UI, ViewModels, or Firebase operations.
+-        configureAppCheck(this, intent)
+-
+-        // STEP 3: Enable full edge-to-edge rendering.
          enableEdgeToEdge()
  
          setContent {
              OmniCriaTheme(darkTheme = isSystemInDarkTheme()) {
-                 val viewModel: OmniCriaViewModel = viewModel()
-                 OmniCriaStudioScreen(viewModel = viewModel)
-+
 +                var showAppCheckSetup by remember {
-+                    mutableStateOf(!appCheckDebugToken.isNullOrBlank() && !tokenAlreadyRegistered)
++                    mutableStateOf(
++                        BuildConfig.DEBUG && !appCheckDebugToken.isNullOrBlank() && !tokenAlreadyRegistered
++                    )
 +                }
+                 val viewModel: OmniCriaViewModel = viewModel()
+-                OmniCriaStudioScreen(viewModel = viewModel)
++                OmniCriaStudioScreen(
++                    viewModel = viewModel,
++                    onOpenAppCheckSetup = { showAppCheckSetup = true },
++                )
++
 +                val token = appCheckDebugToken
-+                if (showAppCheckSetup && token != null) {
++                if (showAppCheckSetup && !token.isNullOrBlank()) {
 +                    AlertDialog(
-+                        onDismissRequest = { },
++                        onDismissRequest = { showAppCheckSetup = false },
 +                        title = { Text("Ativar a IA nesta instalação") },
 +                        text = {
 +                            Column(modifier = Modifier.padding(top = 4.dp)) {
 +                                Text(
-+                                    "Esta APK usa o provedor de depuração do Firebase App Check. " +
-+                                        "Para liberar as chamadas à IA fora da prévia do Google AI Studio, " +
-+                                        "registre o token abaixo no projeto Firebase do OmniCria."
++                                    "Este APK usa o provedor de depuração do Firebase App Check. " +
++                                        "Para liberar as chamadas à IA, registre o token abaixo no projeto " +
++                                        "Firebase do OmniCria."
 +                                )
 +                                Spacer(modifier = Modifier.height(12.dp))
 +                                Text("Token de depuração deste dispositivo:")
@@ -150,12 +94,12 @@ index b9a65e5..2f80d12 100644
 +                                }
 +                                Spacer(modifier = Modifier.height(10.dp))
 +                                Text(
-+                                    "No Firebase Console: Segurança > App Check > Apps > OmniCria > " +
-+                                        "Gerenciar tokens de depuração. Depois volte aqui e toque em Já registrei."
++                                    "No Firebase Console, abra App Check > Apps > OmniCria > " +
++                                        "Gerenciar tokens de depuração e adicione este token."
 +                                )
 +                                Spacer(modifier = Modifier.height(8.dp))
 +                                Text(
-+                                    "Esse token não é uma chave Gemini. Mantenha-o privado e não o publique."
++                                    "O token é privado, vale apenas para esta instalação e não é uma chave Gemini."
 +                                )
 +                            }
 +                        },
@@ -201,4 +145,126 @@ index b9a65e5..2f80d12 100644
              }
          }
      }
+diff --git a/source/app/src/main/java/com/example/ai/AppCheckInit.kt b/source/app/src/main/java/com/example/ai/AppCheckInit.kt
+index c449d3c..b65c842 100644
+--- a/source/app/src/main/java/com/example/ai/AppCheckInit.kt
++++ b/source/app/src/main/java/com/example/ai/AppCheckInit.kt
+@@ -8,6 +8,7 @@ import com.google.firebase.FirebaseApp
+ import com.google.firebase.appcheck.FirebaseAppCheck
+ import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
+ import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
++import java.util.UUID
+ 
+ private const val TAG = "AppCheckInit"
+ 
+@@ -16,29 +17,32 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
+ private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
+ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
+ 
+-fun configureAppCheck(context: Context, intent: Intent?) {
++fun configureAppCheck(context: Context, intent: Intent?): String? {
++    var debugTokenForSetup: String? = null
+     try {
+         if (FirebaseApp.getApps(context).isEmpty()) {
+             FirebaseApp.initializeApp(context)
+         }
+ 
+         if (BuildConfig.DEBUG) {
+-            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
++            val persistenceKey = FirebaseApp.getInstance().persistenceKey
++            val prefs = context.getSharedPreferences(
++                "$DEBUG_STORE_PREFIX$persistenceKey",
++                Context.MODE_PRIVATE
++            )
++            val tokenFromIntent = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.takeIf { it.isNotBlank() }
++            val tokenAlreadyStored = prefs.getString(DEBUG_SECRET_KEY, null)?.takeIf { it.isNotBlank() }
+ 
+-            if (!debugToken.isNullOrEmpty()) {
+-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
+-                val prefs = context.getSharedPreferences(
+-                    "$DEBUG_STORE_PREFIX$persistenceKey",
+-                    Context.MODE_PRIVATE
+-                )
+-                // Synchronous commit is required so the secret is persisted before provider initialization.
+-                prefs.edit()
+-                    .putString(DEBUG_SECRET_KEY, debugToken)
+-                    .commit()
+-                Log.d(TAG, "App Check debug secret configured successfully.")
+-            } else {
+-                Log.w(TAG, "No debug token found in Intent extra.")
++            // Standalone APKs are not launched with AI Studio's debug-token intent extra.
++            // Create and persist one stable token before installing the Firebase provider.
++            val debugToken = tokenFromIntent ?: tokenAlreadyStored ?: UUID.randomUUID().toString()
++            val saved = prefs.edit()
++                .putString(DEBUG_SECRET_KEY, debugToken)
++                .commit()
++            if (!saved) {
++                Log.e(TAG, "Unable to persist the App Check debug token.")
+             }
++            debugTokenForSetup = debugToken
+ 
+             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                 DebugAppCheckProviderFactory.getInstance()
+@@ -69,6 +73,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
+     } catch (e: Exception) {
+         Log.e(TAG, "Failed to initialize Firebase App Check", e)
+     }
++    return debugTokenForSetup
  }
+ 
+ private fun warmUpAppCheckToken() {
+diff --git a/source/app/src/main/java/com/example/ui/OmniCriaStudioScreen.kt b/source/app/src/main/java/com/example/ui/OmniCriaStudioScreen.kt
+index 08cb4c4..715f255 100644
+--- a/source/app/src/main/java/com/example/ui/OmniCriaStudioScreen.kt
++++ b/source/app/src/main/java/com/example/ui/OmniCriaStudioScreen.kt
+@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Close
+ import androidx.compose.material.icons.outlined.ContentCopy
+ import androidx.compose.material.icons.outlined.ErrorOutline
+ import androidx.compose.material.icons.outlined.Menu
++import androidx.compose.material.icons.outlined.Lock
+ import androidx.compose.material.icons.outlined.Psychology
+ import androidx.compose.material.icons.outlined.RecordVoiceOver
+ import androidx.compose.material.icons.outlined.Refresh
+@@ -138,6 +139,7 @@ import kotlinx.coroutines.withContext
+ @Composable
+ fun OmniCriaStudioScreen(
+     viewModel: OmniCriaViewModel,
++    onOpenAppCheckSetup: () -> Unit = {},
+ ) {
+     val studioState by viewModel.studioState.collectAsStateWithLifecycle()
+     val messages by viewModel.messages.collectAsStateWithLifecycle()
+@@ -307,6 +309,7 @@ fun OmniCriaStudioScreen(
+                                 onOpenVoiceSettings = { showVoiceSettingsSheet = true },
+                                 onOpenMemoryHub = viewModel::openMemoryHub,
+                                 onOpenApiHub = viewModel::openApiHub,
++                                onOpenAppCheckSetup = onOpenAppCheckSetup,
+                                 onNewSession = viewModel::startNewSession,
+                             )
+                         },
+@@ -667,6 +670,7 @@ private fun StudioTopBar(
+     onOpenVoiceSettings: () -> Unit,
+     onOpenMemoryHub: () -> Unit,
+     onOpenApiHub: () -> Unit,
++    onOpenAppCheckSetup: () -> Unit,
+     onNewSession: () -> Unit,
+ ) {
+@@ -762,6 +766,18 @@ private fun StudioTopBar(
+                     }
+                 }
+ 
++                IconButton(
++                    onClick = onOpenAppCheckSetup,
++                    modifier = Modifier.testTag("app_check_setup_button"),
++                ) {
++                    Icon(
++                        imageVector = Icons.Outlined.Lock,
++                        contentDescription = "Configurar autenticação da IA",
++                        tint = MaterialTheme.colorScheme.onBackground,
++                        modifier = Modifier.size(21.dp),
++                    )
++                }
++
+                 IconButton(
+                    onClick = onNewSession,
+                    modifier = Modifier.testTag("new_session_button"),
+                ) {
