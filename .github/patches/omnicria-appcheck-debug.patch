@@ -248,6 +248,7 @@ index 08cb4c4..715f255 100644
 +    onOpenAppCheckSetup: () -> Unit,
      onNewSession: () -> Unit,
  ) {
+     Surface(
 @@ -762,6 +766,18 @@ private fun StudioTopBar(
                      }
                  }
