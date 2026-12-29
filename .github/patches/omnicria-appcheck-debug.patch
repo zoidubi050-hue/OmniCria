@@ -205,6 +205,12 @@ diff --git a/source/app/src/main/java/com/example/ai/AppCheckInit.kt b/source/ap
 +    return debugTokenForSetup
  }
  
++@@ -55,3 +60,3 @@
++         } else {
++-            if (appCheckProviderInstalled.get()) return
+++            if (appCheckProviderInstalled.get()) return null
++             val resId = context.resources.getIdentifier(
++
  suspend fun refreshAppCheckToken(forceRefresh: Boolean = true): Boolean {
 diff --git a/source/app/src/main/java/com/example/ui/OmniCriaStudioScreen.kt b/source/app/src/main/java/com/example/ui/OmniCriaStudioScreen.kt
 --- a/source/app/src/main/java/com/example/ui/OmniCriaStudioScreen.kt
