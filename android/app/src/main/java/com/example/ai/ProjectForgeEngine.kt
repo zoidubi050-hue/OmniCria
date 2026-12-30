@@ -496,6 +496,7 @@ class ProjectForgeEngine(
                 jsonMode = true,
                 maxTokens = 4096,
                 timeoutMs = primaryTimeoutMs,
+                maxResponseChars = MAX_FORGE_JSON_CHARS,
             )
             if (result.length > MAX_FORGE_JSON_CHARS) {
                 throw IllegalStateException("O plano do projeto excedeu o limite de memória. Reduza a quantidade de módulos por rodada.")
@@ -550,6 +551,7 @@ class ProjectForgeEngine(
                 jsonMode = false,
                 maxTokens = 8192,
                 timeoutMs = primaryMs,
+                maxResponseChars = MAX_FORGE_FILE_CHARS,
                 onDelta = { soFar ->
                     if (soFar.length > MAX_FORGE_FILE_CHARS) {
                         throw IllegalStateException("O arquivo ultrapassou o limite seguro de $MAX_FORGE_FILE_CHARS caracteres. Divida este módulo em partes menores.")
