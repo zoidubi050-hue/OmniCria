@@ -79,7 +79,7 @@
          )
  
          // 4. Cleartext HTTP endpoints
--        val cleartextMatches = Regex("""http://(?!(localhost|127\.0\.0\.1|10\.0\.2\.2|schemas\.android\.com|www\.w3\.org)""", RegexOption.IGNORE_CASE)
+-        val cleartextMatches = Regex("""http://(?!(localhost|127\.0\.0\.1|10\.0\.2\.2|schemas\.android\.com|www\.w3\.org))""", RegexOption.IGNORE_CASE)
 -            .findAll(allCode).count()
          scenarios += SyntheticScenarioResult(
              name = "Transporte HTTPS",
