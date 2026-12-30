@@ -2,14 +2,14 @@ diff --git a/source/app/src/main/java/com/example/ui/OmniCriaViewModel.kt b/sour
 index 0a43459..841471b 100644
 --- a/source/app/src/main/java/com/example/ui/OmniCriaViewModel.kt
 +++ b/source/app/src/main/java/com/example/ui/OmniCriaViewModel.kt
-@@ -384,6 +384,7 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
+@@ -384,5 +384,6 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
          OmniCriaTaskCoordinator.init(application)
          viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
              apiServer.start()
 +            resumePendingGenerationTasks()
          }
      }
-@@ -424,6 +425,43 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
+@@ -424,4 +425,41 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
          initialValue = emptyList(),
      )
  
@@ -51,7 +51,7 @@ index 0a43459..841471b 100644
 +    }
 +
      fun onPromptChanged(text: String) {
-@@ -690,7 +728,11 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
+@@ -690,6 +728,10 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
      }
  
      private fun stopGenerationForSession(sessionId: Long) {
@@ -63,7 +63,7 @@ index 0a43459..841471b 100644
 +        }
          setSessionStatus(sessionId, GenerationStatus.Idle)
      }
-@@ -797,6 +839,15 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
+@@ -797,4 +839,13 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                      generationJobsBySession[sessionId] = currentJob
                  }
  
@@ -77,21 +77,21 @@ index 0a43459..841471b 100644
 +                )
 +
                  // Persist user message before inference (zero-copy metadata JSON for up to 1 TB files).
-@@ -814,8 +865,6 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
+@@ -814,6 +865,4 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                      when {
                          lastMsg != null &&
                              lastMsg.role == MessageRole.MODEL &&
 -                            lastMsg.content.isBlank() &&
 -                            lastMsg.errorMessage != null &&
                              userMatches(secondLast) -> {
-@@ -920,6 +969,7 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
+@@ -920,5 +969,6 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                              epistemicConfidence = 95,
                          )
                      )
 +                    repository.clearPendingGenerationTask(sessionId)
                      setSessionStatus(sessionId, GenerationStatus.Idle)
                      return@launch
-@@ -1059,6 +1109,7 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
+@@ -1059,5 +1109,6 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                      )
                  )
  
@@ -106,7 +106,7 @@ index 0a43459..841471b 100644
                      setSessionStatus(
                          finalSid,
                          GenerationStatus.Error(msg, effectivePrompt, attachmentPath, attachments),
-@@ -1117,6 +1169,7 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
+@@ -1117,4 +1169,5 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                      }
                      val finalSid = assignedSessionId
                      if (finalSid != null) {
