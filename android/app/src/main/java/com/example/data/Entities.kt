@@ -36,6 +36,16 @@ data class SessionEntity(
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
+@Entity(tableName = "pending_generation_tasks")
+data class PendingGenerationTaskEntity(
+    @PrimaryKey val sessionId: Long,
+    val prompt: String,
+    val attachmentPath: String? = null,
+    val attachmentsJson: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+)
+
 @Entity(
     tableName = "messages",
     foreignKeys = [
