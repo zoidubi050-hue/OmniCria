@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/build-omnicria-apk.yml"
       - ".github/scripts/apply-background-reliability.py"
+      - ".github/scripts/omnicria-cognitive-upgrade.py.gz.b64"
       - ".github/patches/omnicria-appcheck-debug.patch"
       - ".github/patches/background-persistence.patch"
       - ".github/patches/background-viewmodel.patch"
@@ -126,6 +127,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/apply-background-reliability.py
+
+      - name: Apply cognitive and game-production upgrade
+        if: env.BUILD_KIND == 'gradle-wrapper'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 --decode .github/scripts/omnicria-cognitive-upgrade.py.gz.b64 | gzip --decompress > .github/scripts/apply-omnicria-cognitive-upgrade.py
+          python3 .github/scripts/apply-omnicria-cognitive-upgrade.py
 
       - name: Install Flutter
         if: env.BUILD_KIND == 'flutter'
