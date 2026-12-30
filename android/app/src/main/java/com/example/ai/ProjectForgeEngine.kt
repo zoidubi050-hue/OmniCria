@@ -46,8 +46,10 @@ private const val ANDROID_GAME_FILE_FALLBACK_MS = 160_000L
 private const val ANDROID_GAME_AUDIT_PRIMARY_MS = 240_000L
 private const val ANDROID_GAME_AUDIT_FALLBACK_MS = 140_000L
 
-private const val MAX_FILES_PER_CYCLE = 34
-const val MAX_REPAIRS_PER_AUDIT = 16
+private const val MAX_FILES_PER_CYCLE = 24
+private const val MAX_FORGE_FILE_CHARS = 120_000
+private const val MAX_FORGE_JSON_CHARS = 196_608
+const val MAX_REPAIRS_PER_AUDIT = 4
 
 private val FORGE_TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val FORGE_NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -487,20 +489,29 @@ class ProjectForgeEngine(
     ): String {
         val customConfig = customAiConfigProvider()
         if (customConfig.isCustomActive) {
-            return customAiClient.generateChat(
+            val result = customAiClient.generateChat(
                 config = customConfig,
                 systemPrompt = "$systemText\n\n$jsonShapeHint",
                 messages = listOf(CustomChatMessage(role = "user", text = prompt)),
                 jsonMode = true,
-                maxTokens = 8192,
+                maxTokens = 4096,
                 timeoutMs = primaryTimeoutMs,
             )
+            if (result.length > MAX_FORGE_JSON_CHARS) {
+                throw IllegalStateException("O plano do projeto excedeu o limite de memória. Reduza a quantidade de módulos por rodada.")
+            }
+            return result
         }
         return runWithFallback(primary, fallback, tertiary, primaryTimeoutMs, fallbackTimeoutMs) { model ->
             val buf = StringBuilder()
             model.generateContentStream(content { text(prompt) }).collect { chunk ->
                 val delta = chunk.text
-                if (!delta.isNullOrEmpty()) buf.append(delta)
+                if (!delta.isNullOrEmpty()) {
+                    if (delta.length > MAX_FORGE_JSON_CHARS - buf.length) {
+                        throw IllegalStateException("O plano do projeto excedeu o limite de memória. Reduza a quantidade de módulos por rodada.")
+                    }
+                    buf.append(delta)
+                }
             }
             buf.toString()
         }
@@ -537,8 +548,14 @@ class ProjectForgeEngine(
                 systemPrompt = coderSystemText,
                 messages = listOf(CustomChatMessage(role = "user", text = prompt)),
                 jsonMode = false,
+                maxTokens = 8192,
                 timeoutMs = primaryMs,
-                onDelta = { soFar -> onProgressChars(soFar.length) },
+                onDelta = { soFar ->
+                    if (soFar.length > MAX_FORGE_FILE_CHARS) {
+                        throw IllegalStateException("O arquivo ultrapassou o limite seguro de $MAX_FORGE_FILE_CHARS caracteres. Divida este módulo em partes menores.")
+                    }
+                    onProgressChars(soFar.length)
+                },
             )
         }
         return runWithFallback(
@@ -552,6 +569,9 @@ class ProjectForgeEngine(
             model.generateContentStream(content { text(prompt) }).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
+                    if (delta.length > MAX_FORGE_FILE_CHARS - buf.length) {
+                        throw IllegalStateException("O arquivo ultrapassou o limite seguro de $MAX_FORGE_FILE_CHARS caracteres. Divida este módulo em partes menores.")
+                    }
                     buf.append(delta)
                     onProgressChars(buf.length)
                 }
