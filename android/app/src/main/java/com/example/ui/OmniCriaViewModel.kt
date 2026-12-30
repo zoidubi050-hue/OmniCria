@@ -115,6 +115,11 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
 private const val TAG = "OmniCriaViewModel"
+private const val MAX_PROJECT_FILES_IN_MEMORY = 128
+private const val MAX_PROJECT_TOTAL_CHARS_IN_MEMORY = 14_000_000L
+private const val MAX_PROJECT_FILE_CHARS = 120_000
+private const val MIN_PROJECT_HEAP_HEADROOM_BYTES = 24L * 1024L * 1024L
+private const val MAX_PROJECT_AUDIT_ROUNDS = 3
 
 enum class HistoryFilter(val modalityKey: String?) {
     ALL(null),
@@ -2106,6 +2111,22 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
         setActiveArtifactIfViewing(ctx.sessionId, artifact)
     }
 
+    private fun hasProjectHeapHeadroom(stage: String): Boolean {
+        val runtime = Runtime.getRuntime()
+        val usedBytes = (runtime.totalMemory() - runtime.freeMemory()).coerceAtLeast(0L)
+        val headroomBytes = (runtime.maxMemory() - usedBytes).coerceAtLeast(0L)
+        val requiredBytes = maxOf(MIN_PROJECT_HEAP_HEADROOM_BYTES, runtime.maxMemory() / 8L)
+        if (headroomBytes < requiredBytes) {
+            Log.w(
+                TAG,
+                "Project generation paused at ${stage}: heap headroom=${headroomBytes / (1024 * 1024)}MB, " +
+                    "required=${requiredBytes / (1024 * 1024)}MB, max=${runtime.maxMemory() / (1024 * 1024)}MB",
+            )
+            return false
+        }
+        return true
+    }
+
     private fun buildCodingLearningDirective(ctx: GenerationTurnContext): String = buildString {
         val moeBlock = ctx.moePlan?.let { moeOrchestrator.formatContextBlock(it) }.orEmpty()
         if (moeBlock.isNotBlank()) {
@@ -2152,6 +2173,19 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
         totalPlanned: Int,
     ) {
         for ((idx, planned) in filesInWave.withIndex()) {
+            if (!hasProjectHeapHeadroom("antes de ${planned.path}")) {
+                failedPaths.addAll(filesInWave.drop(idx).map { it.path })
+                break
+            }
+            val retainedChars = generatedByPath.values.sumOf { it.content.length.toLong() }
+            val isNewFile = planned.path.lowercase() !in generatedByPath
+            if ((isNewFile && generatedByPath.size >= MAX_PROJECT_FILES_IN_MEMORY) ||
+                retainedChars >= MAX_PROJECT_TOTAL_CHARS_IN_MEMORY
+            ) {
+                Log.w(TAG, "Project generation paused at the safe file/content budget.")
+                failedPaths.addAll(filesInWave.drop(idx).map { it.path })
+                break
+            }
             val displayDone = offset + idx
             val phase = "Onda $waveNumber/$plannedWaves · $waveFocus (${idx + 1}/${filesInWave.size})"
             setSessionStatus(
@@ -2206,6 +2240,15 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                         )
                     },
                 )
+                val projectedChars = retainedChars -
+                    (existingFile?.content?.length?.toLong() ?: 0L) + fileContent.length.toLong()
+                if (fileContent.length > MAX_PROJECT_FILE_CHARS ||
+                    projectedChars > MAX_PROJECT_TOTAL_CHARS_IN_MEMORY
+                ) {
+                    Log.w(TAG, "Skipped ${planned.path}: safe project memory budget reached.")
+                    failedPaths.add(planned.path)
+                    continue
+                }
                 val saved = repository.saveProjectFile(
                     projectId = projectId,
                     relativePath = planned.path,
@@ -2239,8 +2282,7 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
             return Triple(auditSummary, auditIssues, auditFixes)
         }
 
-        val maxVerifyRounds = (7 + ctx.extraPolicyReviewPasses + if (ctx.moePlan?.recommendedDepthBoost == true) 1 else 0)
-            .coerceAtMost(9)
+        val maxVerifyRounds = MAX_PROJECT_AUDIT_ROUNDS
         val learningDirective = buildCodingLearningDirective(ctx)
         val filesByLower = initialFiles.associateBy { it.relativePath.lowercase() }.toMutableMap()
         var verifiedClean = false
@@ -2259,6 +2301,11 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
         )
 
         for (round in 1..maxVerifyRounds) {
+            if (!hasProjectHeapHeadroom("auditoria do projeto, rodada $round")) {
+                auditIssues.add("Verificação parcial: auditoria pausada para preservar a memória livre do aparelho.")
+                auditSummary = "Auditoria parcial por limite de memória. Os arquivos já salvos foram preservados."
+                break
+            }
             val snapshotFiles = filesByLower.values.toList()
             setSessionStatus(
                 ctx.sessionId,
@@ -2350,8 +2397,13 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
             var changedThisRound = 0
 
             // 1. Generate any mandatory missing files flagged by the auditor
-            val missingFiles = audit.missingFilesToCreate.take(8)
+            val availableFileSlots = (MAX_PROJECT_FILES_IN_MEMORY - filesByLower.size).coerceAtLeast(0)
+            val missingFiles = audit.missingFilesToCreate.take(minOf(4, availableFileSlots))
             for ((mIdx, missing) in missingFiles.withIndex()) {
+                if (!hasProjectHeapHeadroom("criação de arquivo faltante ${missing.path}")) {
+                    auditIssues.add("Verificação parcial: faltou memória livre para concluir todos os arquivos de suporte.")
+                    break
+                }
                 setSessionStatus(
                     ctx.sessionId,
                     GenerationStatus.ForgingProject(
@@ -2395,6 +2447,14 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                             )
                         },
                     )
+                    val existingChars = filesByLower.values.sumOf { it.content.length.toLong() }
+                    if (filesByLower.size >= MAX_PROJECT_FILES_IN_MEMORY ||
+                        generated.length > MAX_PROJECT_FILE_CHARS ||
+                        existingChars + generated.length.toLong() > MAX_PROJECT_TOTAL_CHARS_IN_MEMORY
+                    ) {
+                        auditIssues.add("Verificação parcial: o orçamento seguro de memória foi atingido antes de criar ${missing.path}.")
+                        break
+                    }
                     val saved = repository.saveProjectFile(
                         projectId = projectId,
                         relativePath = missing.path,
@@ -2465,6 +2525,10 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                 }.onFailure { if (it is CancellationException) throw it }.getOrDefault("")
             } else ""
             for ((rIdx, target) in repairs.withIndex()) {
+                if (!hasProjectHeapHeadroom("reparo de ${target.path}")) {
+                    auditIssues.add("Verificação parcial: reparos restantes foram adiados para preservar a memória.")
+                    break
+                }
                 val existing = filesByLower[target.path.lowercase()] ?: continue
                 setSessionStatus(
                     ctx.sessionId,
@@ -2507,6 +2571,14 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                         },
                     )
                     if (repaired != existing.content) {
+                        val retainedChars = filesByLower.values.sumOf { it.content.length.toLong() }
+                        val projectedChars = retainedChars - existing.content.length.toLong() + repaired.length.toLong()
+                        if (repaired.length > MAX_PROJECT_FILE_CHARS ||
+                            projectedChars > MAX_PROJECT_TOTAL_CHARS_IN_MEMORY
+                        ) {
+                            auditIssues.add("Verificação parcial: o reparo de ${existing.relativePath} excederia o limite seguro de memória.")
+                            continue
+                        }
                         val updated = repository.saveProjectFile(
                             projectId = projectId,
                             relativePath = existing.relativePath,
@@ -2803,7 +2875,9 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
             val totalLines = finalFiles.sumOf { it.lineCount }
             val finalStatus = when {
                 finalFiles.isEmpty() -> ProjectStatus.ERROR
-                failedPaths.isNotEmpty() || ctx.sentinelBlockingRemaining.isNotEmpty() -> ProjectStatus.PARTIAL
+                failedPaths.isNotEmpty() ||
+                    auditIssues.any { it.startsWith("Verificação parcial:") } ||
+                    ctx.sentinelBlockingRemaining.isNotEmpty() -> ProjectStatus.PARTIAL
                 else -> ProjectStatus.COMPLETE
             }
             if (failedPaths.isNotEmpty()) {
