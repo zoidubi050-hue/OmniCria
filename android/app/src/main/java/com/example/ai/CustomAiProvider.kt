@@ -54,6 +54,8 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.SSLException
 
 private const val PROVIDER_TAG = "CustomAiProvider"
+private const val MAX_CUSTOM_AI_RESPONSE_CHARS = 600_000
+private const val STREAM_UI_SNAPSHOT_INTERVAL_CHARS = 16_384
 private const val KEYSTORE_ALIAS = "omnicria_custom_ai_key_v1"
 private const val PREFS_NAME = "omnicria_ai_provider_prefs"
 
@@ -586,6 +588,7 @@ class CustomAiClient {
         jsonMode: Boolean = false,
         maxTokens: Int? = null,
         timeoutMs: Long = 90_000L,
+        maxResponseChars: Int = MAX_CUSTOM_AI_RESPONSE_CHARS,
         onDelta: (suspend (String) -> Unit)? = null,
     ): String = withTimeout(timeoutMs) {
         withContext(Dispatchers.IO) {
@@ -607,6 +610,7 @@ class CustomAiClient {
                                 systemPrompt = systemPrompt,
                                 messages = messages,
                                 maxTokens = maxTokens,
+                                maxResponseChars = maxResponseChars,
                                 onDelta = deltaCallback,
                             )
                         } catch (e: CancellationException) {
@@ -625,7 +629,11 @@ class CustomAiClient {
                         messages = messages,
                         jsonMode = jsonMode,
                         maxTokens = maxTokens,
+                        maxResponseChars = maxResponseChars,
                     )
+                    if (raw.length > maxResponseChars) {
+                        throw IllegalStateException("A resposta da IA ultrapassou o limite seguro de $maxResponseChars caracteres.")
+                    }
                     if (onDelta != null && raw.isNotEmpty()) {
                         onDelta(raw)
                     }
@@ -650,6 +658,7 @@ class CustomAiClient {
         systemPrompt: String,
         messages: List<CustomChatMessage>,
         maxTokens: Int?,
+        maxResponseChars: Int,
         onDelta: suspend (String) -> Unit,
     ): String {
         val bodyJson = JSONObject()
@@ -677,13 +686,21 @@ class CustomAiClient {
 
             // Some custom servers ignore stream=true and return normal JSON.
             if ("application/json" in contentType) {
+                val declaredLength = body.contentLength()
+                if (declaredLength > maxResponseChars.toLong() * 4L + 65_536L) {
+                    throw IllegalStateException("A API personalizada enviou uma resposta maior que o limite seguro.")
+                }
                 val jsonText = body.string()
                 val text = extractMessageTextFromJson(jsonText)
+                if (text.length > maxResponseChars) {
+                    throw IllegalStateException("A resposta da IA ultrapassou o limite seguro de $maxResponseChars caracteres.")
+                }
                 if (text.isNotEmpty()) onDelta(text)
                 return text
             }
 
             val accumulated = StringBuilder()
+            var lastUiSnapshotLength = 0
             BufferedReader(InputStreamReader(body.byteStream(), StandardCharsets.UTF_8)).use { reader ->
                 var line: String?
                 while (reader.readLine().also { line = it } != null) {
@@ -694,15 +711,23 @@ class CustomAiClient {
                     if (payload.isEmpty() || payload == "[DONE]") continue
                     val delta = extractDeltaTextFromSse(payload)
                     if (!delta.isNullOrEmpty()) {
+                        if (delta.length > maxResponseChars - accumulated.length) {
+                            throw IllegalStateException("A resposta da IA ultrapassou o limite seguro de $maxResponseChars caracteres. Divida a tarefa em módulos menores.")
+                        }
                         accumulated.append(delta)
-                        onDelta(accumulated.toString())
+                        if (accumulated.length - lastUiSnapshotLength >= STREAM_UI_SNAPSHOT_INTERVAL_CHARS) {
+                            lastUiSnapshotLength = accumulated.length
+                            onDelta(accumulated.toString())
+                        }
                     }
                 }
             }
             if (accumulated.isEmpty()) {
                 throw IllegalStateException("A API personalizada retornou uma resposta vazia.")
             }
-            return accumulated.toString()
+            val finalText = accumulated.toString()
+            if (lastUiSnapshotLength != finalText.length) onDelta(finalText)
+            return finalText
         }
     }
 
@@ -713,6 +738,7 @@ class CustomAiClient {
         messages: List<CustomChatMessage>,
         jsonMode: Boolean,
         maxTokens: Int?,
+        maxResponseChars: Int,
     ): String {
         val bodyJson = JSONObject()
             .put("model", config.model.trim())
@@ -732,7 +758,12 @@ class CustomAiClient {
             .build()
 
         executeCancellable(request).use { response ->
-            val rawBody = response.body?.string().orEmpty()
+            val responseBody = response.body
+            val declaredLength = responseBody?.contentLength() ?: -1L
+            if (declaredLength > maxResponseChars.toLong() * 4L + 65_536L) {
+                throw IllegalStateException("A API personalizada enviou um corpo maior que o limite seguro.")
+            }
+            val rawBody = responseBody?.string().orEmpty()
             if (!response.isSuccessful) {
                 // Retry once without response_format if the custom server doesn't support it
                 if (jsonMode && response.code in setOf(400, 422)) {
@@ -743,16 +774,29 @@ class CustomAiClient {
                         .post(bodyJson.toString().toRequestBody(jsonMediaType))
                         .build()
                     executeCancellable(retryReq).use { retryResp ->
-                        val retryBody = retryResp.body?.string().orEmpty()
+                        val retryResponseBody = retryResp.body
+                        val retryLength = retryResponseBody?.contentLength() ?: -1L
+                        if (retryLength > maxResponseChars.toLong() * 4L + 65_536L) {
+                            throw IllegalStateException("A API personalizada enviou um corpo maior que o limite seguro.")
+                        }
+                        val retryBody = retryResponseBody?.string().orEmpty()
                         if (!retryResp.isSuccessful) {
                             throw CustomApiHttpException(retryResp.code, parseErrorDetail(retryBody))
                         }
-                        return extractMessageTextFromJson(retryBody)
+                        val retryText = extractMessageTextFromJson(retryBody)
+                        if (retryText.length > maxResponseChars) {
+                            throw IllegalStateException("A resposta da IA ultrapassou o limite seguro de $maxResponseChars caracteres.")
+                        }
+                        return retryText
                     }
                 }
                 throw CustomApiHttpException(response.code, parseErrorDetail(rawBody))
             }
-            return extractMessageTextFromJson(rawBody)
+            val resultText = extractMessageTextFromJson(rawBody)
+            if (resultText.length > maxResponseChars) {
+                throw IllegalStateException("A resposta da IA ultrapassou o limite seguro de $maxResponseChars caracteres.")
+            }
+            return resultText
         }
     }
 
