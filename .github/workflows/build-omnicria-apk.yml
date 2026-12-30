@@ -191,15 +191,15 @@ jobs:
           vm = Path("source/app/src/main/java/com/example/ui/OmniCriaViewModel.kt")
           vm_source = vm.read_text(encoding="utf-8")
 
-          old_init = "            apiServer.start()\\n            resumePendingGenerationTasks()\\n        }\\n    }"
-          new_init = "            apiServer.start()\\n        }\\n    }"
+          old_init = "            apiServer.start()\n            resumePendingGenerationTasks()\n        }\n    }"
+          new_init = "            apiServer.start()\n        }\n    }"
           count = vm_source.count(old_init)
           if count != 1:
               raise SystemExit(f"Expected one startup recovery call to relocate, found {count}")
           vm_source = vm_source.replace(old_init, new_init, 1)
 
           old_anchor = "    fun onPromptChanged(text: String) {"
-          new_anchor = "    // Recovery starts after ViewModel initialization.\\n    init {\\n        viewModelScope.launch(Dispatchers.IO) {\\n            resumePendingGenerationTasks()\\n        }\\n    }\\n\\n    fun onPromptChanged(text: String) {"
+          new_anchor = "    // Recovery starts after ViewModel initialization.\n    init {\n        viewModelScope.launch(Dispatchers.IO) {\n            resumePendingGenerationTasks()\n        }\n    }\n\n    fun onPromptChanged(text: String) {"
           count = vm_source.count(old_anchor)
           if count != 1:
               raise SystemExit(f"Expected one ViewModel recovery insertion point, found {count}")
