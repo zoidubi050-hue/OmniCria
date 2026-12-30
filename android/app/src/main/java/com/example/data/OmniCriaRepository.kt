@@ -37,6 +37,31 @@ class OmniCriaRepository(
     suspend fun getMessages(sessionId: Long): List<MessageEntity> =
         dao.getMessagesForSession(sessionId)
 
+    suspend fun savePendingGenerationTask(
+        sessionId: Long,
+        prompt: String,
+        attachmentPath: String?,
+        attachmentsJson: String?,
+    ) {
+        val now = System.currentTimeMillis()
+        dao.upsertPendingGenerationTask(
+            PendingGenerationTaskEntity(
+                sessionId = sessionId,
+                prompt = prompt,
+                attachmentPath = attachmentPath,
+                attachmentsJson = attachmentsJson,
+                createdAt = now,
+                updatedAt = now,
+            )
+        )
+    }
+
+    suspend fun getPendingGenerationTasks(): List<PendingGenerationTaskEntity> =
+        dao.getPendingGenerationTasks()
+
+    suspend fun clearPendingGenerationTask(sessionId: Long) =
+        dao.deletePendingGenerationTask(sessionId)
+
     suspend fun createSession(title: String): Long =
         dao.insertSession(
             SessionEntity(
