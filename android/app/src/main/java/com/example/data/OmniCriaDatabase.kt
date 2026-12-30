@@ -24,8 +24,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AdaptivePolicyEntity::class,
         SyntheticRunEntity::class,
         ToolConnectorEntity::class,
+        PendingGenerationTaskEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class OmniCriaDatabase : RoomDatabase() {
@@ -272,6 +273,24 @@ abstract class OmniCriaDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS pending_generation_tasks (
+                        sessionId INTEGER NOT NULL,
+                        prompt TEXT NOT NULL,
+                        attachmentPath TEXT,
+                        attachmentsJson TEXT,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(sessionId)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): OmniCriaDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -285,6 +304,7 @@ abstract class OmniCriaDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
+                        MIGRATION_6_7,
                     )
                     .build()
                     .also { instance = it }
