@@ -68,7 +68,7 @@ index bf7375a..f9b4274 100644
      exportSchema = false,
  )
  abstract class OmniCriaDatabase : RoomDatabase() {
-@@ -272,6 +273,18 @@ abstract class OmniCriaDatabase : RoomDatabase() {
+@@ -272,6 +273,24 @@ abstract class OmniCriaDatabase : RoomDatabase() {
              }
          }
  
@@ -91,7 +91,7 @@ index bf7375a..f9b4274 100644
 +        }
 +
          fun getInstance(context: Context): OmniCriaDatabase =
-@@ -285,6 +298,7 @@ abstract class OmniCriaDatabase : RoomDatabase() {
+@@ -285,6 +304,7 @@ abstract class OmniCriaDatabase : RoomDatabase() {
                          MIGRATION_3_4,
                          MIGRATION_4_5,
                          MIGRATION_5_6,
@@ -103,7 +103,7 @@ diff --git a/source/app/src/main/java/com/example/data/OmniCriaRepository.kt b/s
 index 16a8167..596bd94 100644
 --- a/source/app/src/main/java/com/example/data/OmniCriaRepository.kt
 +++ b/source/app/src/main/java/com/example/data/OmniCriaRepository.kt
-@@ -37,6 +37,25 @@ class OmniCriaRepository(
+@@ -37,6 +37,31 @@ class OmniCriaRepository(
      suspend fun getMessages(sessionId: Long): List<MessageEntity> =
          dao.getMessagesForSession(sessionId)
  
