@@ -429,6 +429,52 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
         initialValue = emptyList(),
     )
 
+    /**
+     * Requeue unfinished requests after Android reclaims the application process.
+     * The original user message and empty model placeholder are reused by retry logic.
+     */
+    private suspend fun resumePendingGenerationTasks() {
+        val pending = runCatching { repository.getPendingGenerationTasks() }
+            .onFailure { Log.e(TAG, "Unable to load pending generation tasks", it) }
+            .getOrDefault(emptyList())
+
+        for (task in pending) {
+            if (generationJobsBySession[task.sessionId]?.isActive == true) continue
+            val session = repository.getSessionById(task.sessionId)
+            if (session == null) {
+                repository.clearPendingGenerationTask(task.sessionId)
+                continue
+            }
+
+            val attachments = AttachmentRecord.deserializeList(task.attachmentsJson)
+            sessionTitlesById[task.sessionId] = session.title
+            _sessionGenerationStatuses.update { it - task.sessionId }
+            _activeSessionId.value = task.sessionId
+            _studioState.update {
+                it.copy(
+                    activeSessionId = task.sessionId,
+                    generationStatus = GenerationStatus.Idle,
+                    promptText = "",
+                )
+            }
+
+            Log.i(TAG, "Resuming interrupted generation for session \${task.sessionId}")
+            submitPrompt(
+                overridePrompt = task.prompt,
+                overrideAttachmentPath = task.attachmentPath,
+                overrideAttachments = attachments,
+                isRetry = true,
+            )
+        }
+    }
+
+    // This init block is deliberately after every state-flow property initializer.
+    init {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            resumePendingGenerationTasks()
+        }
+    }
+
     fun onPromptChanged(text: String) {
         _studioState.value = _studioState.value.copy(promptText = text)
     }
@@ -696,6 +742,9 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
 
     private fun stopGenerationForSession(sessionId: Long) {
         generationJobsBySession.remove(sessionId)?.cancel()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            repository.clearPendingGenerationTask(sessionId)
+        }
         setSessionStatus(sessionId, GenerationStatus.Idle)
     }
 
@@ -805,6 +854,15 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                 // Persist user message before inference (zero-copy metadata JSON for up to 1 TB files).
                 // On retry, avoid duplicating the last USER message and reuse the failed empty MODEL placeholder.
                 val serializedAttachments = AttachmentRecord.serializeList(attachments)
+
+                // Durable request checkpoint before any attachment parsing or AI inference.
+                // If Android kills this process, the next launch can requeue the exact same prompt.
+                repository.savePendingGenerationTask(
+                    sessionId = sessionId,
+                    prompt = effectivePrompt,
+                    attachmentPath = attachmentPath,
+                    attachmentsJson = serializedAttachments,
+                )
                 val historyBase: List<MessageEntity> = if (isRetry) {
                     val currentMessages = repository.getMessages(sessionId)
                     val lastMsg = currentMessages.lastOrNull()
@@ -819,8 +877,6 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                     when {
                         lastMsg != null &&
                             lastMsg.role == MessageRole.MODEL &&
-                            lastMsg.content.isBlank() &&
-                            lastMsg.errorMessage != null &&
                             userMatches(secondLast) -> {
                             modelMessageId = lastMsg.id
                             repository.updateMessage(lastMsg.id, "", null)
@@ -925,6 +981,7 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                             epistemicConfidence = 95,
                         )
                     )
+                    repository.clearPendingGenerationTask(sessionId)
                     setSessionStatus(sessionId, GenerationStatus.Idle)
                     return@launch
                 }
@@ -1064,6 +1121,7 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                     )
                 )
 
+                repository.clearPendingGenerationTask(sessionId)
                 setSessionStatus(sessionId, GenerationStatus.Idle)
                 sessionTitlesById.remove(sessionId)
                 if (_activeSessionId.value != sessionId) {
@@ -1087,6 +1145,7 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                 }
                 val finalSid = assignedSessionId
                 if (finalSid != null) {
+                    repository.clearPendingGenerationTask(finalSid)
                     setSessionStatus(
                         finalSid,
                         GenerationStatus.Error(msg, effectivePrompt, attachmentPath, attachments),
@@ -1122,6 +1181,7 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                     }
                     val finalSid = assignedSessionId
                     if (finalSid != null) {
+                        repository.clearPendingGenerationTask(finalSid)
                         setSessionStatus(finalSid, GenerationStatus.Idle)
                     } else if (sessionNavigationToken == originNavToken) {
                         _studioState.update { it.copy(generationStatus = GenerationStatus.Idle) }
@@ -1139,6 +1199,7 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
                 }
                 val finalSid = assignedSessionId
                 if (finalSid != null) {
+                    repository.clearPendingGenerationTask(finalSid)
                     setSessionStatus(
                         finalSid,
                         GenerationStatus.Error(msg, effectivePrompt, attachmentPath, attachments),
