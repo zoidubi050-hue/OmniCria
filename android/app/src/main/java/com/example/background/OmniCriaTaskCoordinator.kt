@@ -59,7 +59,7 @@ data class BackgroundTaskSnapshot(
  */
 object OmniCriaTaskCoordinator {
 
-    val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val sessionStatuses: MutableStateFlow<Map<Long, GenerationStatus>> = MutableStateFlow(emptyMap())
     val generationJobsBySession: ConcurrentHashMap<Long, Job> = ConcurrentHashMap()
