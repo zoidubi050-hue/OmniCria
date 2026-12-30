@@ -8,6 +8,7 @@ on:
       - ".github/patches/omnicria-appcheck-debug.patch"
       - ".github/patches/background-persistence.patch"
       - ".github/patches/background-viewmodel.patch"
+      - ".github/patches/background-database.patch"
       - "untitled-*.zip"
   workflow_dispatch:
 
@@ -123,7 +124,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for PATCH in .github/patches/background-persistence.patch .github/patches/background-viewmodel.patch; do
+          for PATCH in .github/patches/background-persistence.patch .github/patches/background-database.patch .github/patches/background-viewmodel.patch; do
             git apply --check "$PATCH"
             git apply "$PATCH"
           done
