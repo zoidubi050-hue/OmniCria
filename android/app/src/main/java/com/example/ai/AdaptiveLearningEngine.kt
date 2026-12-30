@@ -238,21 +238,21 @@ class AdaptiveLearningEngine(
         // Stream through file strings one at a time. Never concatenate an entire generated
         // project into a second giant String: large multi-file projects can exceed the app heap.
         val secretRegex = Regex(
-            """(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\\-_]{35}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|postgres://[^:\\s]+:[^@\\s]+@|sk-[A-Za-z0-9]{20,})"""
+            """(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{35}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|postgres://[^:\s]+:[^@\s]+@|sk-[A-Za-z0-9]{20,})"""
         )
-        val forceUnwrapRegex = Regex("""\\b[a-zA-Z_]\\w*\\s*!!\\s*[.\\)]""")
+        val forceUnwrapRegex = Regex("""\b[a-zA-Z_]\w*\s*!!\s*[.\)]""")
         val sqlInjectionRegex = Regex(
-            """(SELECT|DELETE|UPDATE|INSERT)\\s+.{0,40}(\\+\\s*[a-zA-Z_]\\w*|\\$\\{[a-zA-Z_])""",
+            """(SELECT|DELETE|UPDATE|INSERT)\s+.{0,40}(\+\s*[a-zA-Z_]\w*|\$\{[a-zA-Z_])""",
             RegexOption.IGNORE_CASE,
         )
         val cleartextHttpRegex = Regex(
-            """http://(?!(localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2|schemas\\.android\\.com|www\\.w3\\.org))""",
+            """http://(?!(localhost|127\.0\.0\.1|10\.0\.2\.2|schemas\.android\.com|www\.w3\.org))""",
             RegexOption.IGNORE_CASE,
         )
-        val threadSleepRegex = Regex("""\\bThread\\.sleep\\s*\\(""")
-        val networkRegex = Regex("""(fetch\\(|OkHttp|Retrofit|http\\.|requests\\.|axios\\.)""")
-        val errorHandlingRegex = Regex("""(try\\s*\\{|catch\\s*\\(|\\.catch\\(|except\\b)""", RegexOption.IGNORE_CASE)
-        val dangerousHtmlRegex = Regex("""(dangerouslySetInnerHTML|\\.innerHTML\\s*=|\\beval\\()""")
+        val threadSleepRegex = Regex("""\bThread\.sleep\s*\(""")
+        val networkRegex = Regex("""(fetch\(|OkHttp|Retrofit|http\.|requests\.|axios\.)""")
+        val errorHandlingRegex = Regex("""(try\s*\{|catch\s*\(|\.catch\(|except\b)""", RegexOption.IGNORE_CASE)
+        val dangerousHtmlRegex = Regex("""(dangerouslySetInnerHTML|\.innerHTML\s*=|\beval\()""")
 
         var hasHardcodedSecret = false
         var hasUnsafeForceUnwrap = 0
