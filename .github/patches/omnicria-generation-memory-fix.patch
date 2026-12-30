@@ -1,0 +1,361 @@
+--- a/source/app/src/main/java/com/example/ai/AdaptiveLearningEngine.kt
++++ b/source/app/src/main/java/com/example/ai/AdaptiveLearningEngine.kt
+@@ -235,12 +235,51 @@
+         files: List<ProjectFileEntity>,
+     ): SyntheticSimulationReport {
+         val scenarios = mutableListOf<SyntheticScenarioResult>()
+-        val allCode = files.joinToString("\n") { "// FILE: ${it.relativePath}\n${it.content}" }
++
++        // Scan one file at a time. Joining every generated source file into a single String
++        // duplicates the entire project in heap memory and can trigger Android OOM kills on
++        // large projects. Per-file scanning preserves the same checks without the giant copy.
++        val secretRegex = Regex(
++            """(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{35}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|postgres://[^:\s]+:[^@\s]+@|sk-[A-Za-z0-9]{20,})"""
++        )
++        val forceUnwrapRegex = Regex("""\b[a-zA-Z_]\w*\s*!!\s*[.\)]""")
++        val sqlInjectionRegex = Regex(
++            """(SELECT|DELETE|UPDATE|INSERT)\s+.{0,40}(\+\s*[a-zA-Z_]\w*|\$\{[a-zA-Z_])""",
++            RegexOption.IGNORE_CASE,
++        )
++        val cleartextHttpRegex = Regex(
++            """http://(?!(localhost|127\.0\.0\.1|10\.0\.2\.2|schemas\.android\.com|www\.w3\.org))""",
++            RegexOption.IGNORE_CASE,
++        )
++        val threadSleepRegex = Regex("""\bThread\.sleep\s*\(""")
++        val networkRegex = Regex("""(fetch\(|OkHttp|Retrofit|http\.|requests\.|axios\.)""")
++        val errorHandlingRegex = Regex("""(try\s*\{|catch\s*\(|\.catch\(|except\b)""", RegexOption.IGNORE_CASE)
++        val dangerousHtmlRegex = Regex("""(dangerouslySetInnerHTML|\.innerHTML\s*=|\beval\()""")
++
++        var hasHardcodedSecret = false
++        var hasSqlInjectionRisk = false
++        var cleartextMatches = 0
++        var hasThreadSleep = false
++        var hasNetwork = false
++        var hasNetworkErrorHandling = false
++        var hasDangerousHtml = false
++        var hasUnsafeForceUnwrap = 0
++
++        files.forEach { file ->
++            val code = file.content
++            if (!hasHardcodedSecret && secretRegex.containsMatchIn(code)) hasHardcodedSecret = true
++            if (!hasSqlInjectionRisk && sqlInjectionRegex.containsMatchIn(code)) hasSqlInjectionRisk = true
++            cleartextMatches += cleartextHttpRegex.findAll(code).count()
++            if (!hasThreadSleep && threadSleepRegex.containsMatchIn(code)) hasThreadSleep = true
++            if (!hasNetwork && networkRegex.containsMatchIn(code)) hasNetwork = true
++            if (!hasNetworkErrorHandling && errorHandlingRegex.containsMatchIn(code)) hasNetworkErrorHandling = true
++            if (!hasDangerousHtml && dangerousHtmlRegex.containsMatchIn(code)) hasDangerousHtml = true
++            if (hasUnsafeForceUnwrap <= 2) {
++                hasUnsafeForceUnwrap += forceUnwrapRegex.findAll(code).count()
++            }
++        }
+ 
+         // 1. Secrets
+-        val hasHardcodedSecret = Regex(
+-            """(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{35}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|postgres://[^:\s]+:[^@\s]+@|sk-[A-Za-z0-9]{20,})"""
+-        ).containsMatchIn(allCode)
+         scenarios += SyntheticScenarioResult(
+             name = "Vazamento de segredos",
+             passed = !hasHardcodedSecret,
+@@ -248,7 +287,6 @@
+         )
+ 
+         // 2. Null safety
+-        val hasUnsafeForceUnwrap = Regex("""\b[a-zA-Z_]\w*\s*!!\s*[.\)]""").findAll(allCode).count()
+         scenarios += SyntheticScenarioResult(
+             name = "Estabilidade null-safety",
+             passed = hasUnsafeForceUnwrap <= 2,
+@@ -256,10 +294,6 @@
+         )
+ 
+         // 3. SQL string-concatenation injection check
+-        val hasSqlInjectionRisk = Regex(
+-            """(SELECT|DELETE|UPDATE|INSERT)\s+.{0,40}(\+\s*[a-zA-Z_]\w*|\$\{[a-zA-Z_])""",
+-            RegexOption.IGNORE_CASE,
+-        ).containsMatchIn(allCode)
+         scenarios += SyntheticScenarioResult(
+             name = "Proteção contra SQLi",
+             passed = !hasSqlInjectionRisk,
+@@ -267,8 +301,6 @@
+         )
+ 
+         // 4. Cleartext HTTP endpoints
+-        val cleartextMatches = Regex("""http://(?!(localhost|127\.0\.0\.1|10\.0\.2\.2|schemas\.android\.com|www\.w3\.org)""", RegexOption.IGNORE_CASE)
+-            .findAll(allCode).count()
+         scenarios += SyntheticScenarioResult(
+             name = "Transporte HTTPS",
+             passed = cleartextMatches == 0,
+@@ -276,7 +308,6 @@
+         )
+ 
+         // 5. Blocking Thread.sleep / busy loops
+-        val hasThreadSleep = Regex("""\bThread\.sleep\s*\(""").containsMatchIn(allCode)
+         scenarios += SyntheticScenarioResult(
+             name = "Fluidez / não bloqueio",
+             passed = !hasThreadSleep,
+@@ -284,18 +315,15 @@
+         )
+ 
+         // 6. Network error handling
+-        val hasNetwork = Regex("""(fetch\(|OkHttp|Retrofit|http\.|requests\.|axios\.)""").containsMatchIn(allCode)
+         if (hasNetwork) {
+-            val hasErrorHandling = Regex("""(try\s*\{|catch\s*\(|\.catch\(|except\b)""", RegexOption.IGNORE_CASE).containsMatchIn(allCode)
+             scenarios += SyntheticScenarioResult(
+                 name = "Queda de rede / timeout",
+-                passed = hasErrorHandling,
+-                detail = if (hasErrorHandling) "Tratamento de exceção presente em chamadas externas." else "Chamadas de rede sem try/catch/except evidente.",
++                passed = hasNetworkErrorHandling,
++                detail = if (hasNetworkErrorHandling) "Tratamento de exceção presente em chamadas externas." else "Chamadas de rede sem try/catch/except evidente.",
+             )
+         }
+ 
+         // 7. Dangerous HTML / eval
+-        val hasDangerousHtml = Regex("""(dangerouslySetInnerHTML|\.innerHTML\s*=|\beval\()""").containsMatchIn(allCode)
+         scenarios += SyntheticScenarioResult(
+             name = "Injeção de script / eval",
+             passed = !hasDangerousHtml,
+--- a/source/app/src/main/java/com/example/ai/ProjectForgeEngine.kt
++++ b/source/app/src/main/java/com/example/ai/ProjectForgeEngine.kt
+@@ -46,10 +46,10 @@
+ private const val ANDROID_GAME_AUDIT_PRIMARY_MS = 240_000L
+ private const val ANDROID_GAME_AUDIT_FALLBACK_MS = 140_000L
+ 
+-private const val MAX_FILES_PER_CYCLE = 34
+-private const val MAX_FORGE_FILE_CHARS = 180_000
+-private const val MAX_FORGE_JSON_CHARS = 256_000
+-const val MAX_REPAIRS_PER_AUDIT = 16
++private const val MAX_FILES_PER_CYCLE = 24
++private const val MAX_FORGE_FILE_CHARS = 100_000
++private const val MAX_FORGE_JSON_CHARS = 192_000
++const val MAX_REPAIRS_PER_AUDIT = 4
+ 
+ private val FORGE_TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
+ private val FORGE_NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+--- a/source/app/src/main/java/com/example/ui/OmniCriaViewModel.kt
++++ b/source/app/src/main/java/com/example/ui/OmniCriaViewModel.kt
+@@ -115,6 +115,11 @@
+ import kotlin.coroutines.coroutineContext
+ 
+ private const val TAG = "OmniCriaViewModel"
++private const val MAX_PROJECT_FILES_TOTAL = 96
++private const val MAX_PROJECT_TOTAL_CHARS = 8_000_000L
++private const val MIN_PROJECT_HEAP_HEADROOM_BYTES = 24L * 1024L * 1024L
++private const val MAX_PROJECT_AUDIT_ROUNDS = 3
++private const val MAX_PROJECT_AUTO_FIXES = 8
+ 
+ enum class HistoryFilter(val modalityKey: String?) {
+     ALL(null),
+@@ -2195,6 +2200,22 @@
+         }.trim()
+     }
+ 
++    private fun hasProjectHeapHeadroom(stage: String): Boolean {
++        val runtime = Runtime.getRuntime()
++        val usedBytes = (runtime.totalMemory() - runtime.freeMemory()).coerceAtLeast(0L)
++        val headroomBytes = (runtime.maxMemory() - usedBytes).coerceAtLeast(0L)
++        val requiredBytes = maxOf(MIN_PROJECT_HEAP_HEADROOM_BYTES, runtime.maxMemory() / 10L)
++        if (headroomBytes < requiredBytes) {
++            Log.w(
++                TAG,
++                "Project generation paused at $stage: heap headroom=${headroomBytes / (1024 * 1024)}MB, " +
++                    "required=${requiredBytes / (1024 * 1024)}MB, max=${runtime.maxMemory() / (1024 * 1024)}MB",
++            )
++            return false
++        }
++        return true
++    }
++
+     private suspend fun forgeProjectWaveFiles(
+         ctx: GenerationTurnContext,
+         projectId: Long,
+@@ -2210,6 +2231,17 @@
+         totalPlanned: Int,
+     ) {
+         for ((idx, planned) in filesInWave.withIndex()) {
++            if (!hasProjectHeapHeadroom("antes de ${planned.path}")) {
++                failedPaths.addAll(filesInWave.drop(idx).map { it.path })
++                break
++            }
++            val retainedChars = generatedByPath.values.sumOf { it.content.length.toLong() }
++            val remainingContentBudget = (MAX_PROJECT_TOTAL_CHARS - retainedChars).coerceAtLeast(0L)
++            if (remainingContentBudget < 1_024L) {
++                failedPaths.addAll(filesInWave.drop(idx).map { it.path })
++                Log.w(TAG, "Project output reached the safe total content budget; remaining files were left for expansion.")
++                break
++            }
+             val displayDone = offset + idx
+             val phase = "Onda $waveNumber/$plannedWaves · $waveFocus (${idx + 1}/${filesInWave.size})"
+             setSessionStatus(
+@@ -2264,6 +2296,11 @@
+                         )
+                     },
+                 )
++                if (fileContent.length.toLong() > remainingContentBudget) {
++                    failedPaths.add(planned.path)
++                    Log.w(TAG, "Skipped ${planned.path}: generated content exceeded the remaining project memory budget.")
++                    continue
++                }
+                 val saved = repository.saveProjectFile(
+                     projectId = projectId,
+                     relativePath = planned.path,
+@@ -2297,13 +2334,14 @@
+             return Triple(auditSummary, auditIssues, auditFixes)
+         }
+ 
+-        val maxVerifyRounds = (7 + ctx.extraPolicyReviewPasses + if (ctx.moePlan?.recommendedDepthBoost == true) 1 else 0)
+-            .coerceAtMost(9)
++        val maxVerifyRounds = MAX_PROJECT_AUDIT_ROUNDS
++        var remainingAutoFixBudget = MAX_PROJECT_AUTO_FIXES
+         val learningDirective = buildCodingLearningDirective(ctx)
+         val filesByLower = initialFiles.associateBy { it.relativePath.lowercase() }.toMutableMap()
+         var verifiedClean = false
+         var lastFidelityScore = 0
+         var initialBlockingCount = -1
++        var auditLimitedByMemory = false
+         val triedFixesHistory = mutableListOf<String>()
+         val tempBlueprint = ProjectBlueprint(
+             projectName = currentProjectEntity.name,
+@@ -2317,6 +2355,13 @@
+         )
+ 
+         for (round in 1..maxVerifyRounds) {
++            if (remainingAutoFixBudget <= 0) break
++            if (!hasProjectHeapHeadroom("auditoria do projeto, rodada $round")) {
++                auditLimitedByMemory = true
++                auditIssues.add("Verificação parcial: a auditoria foi pausada para preservar a memória disponível no aparelho.")
++                auditSummary = "Auditoria limitada pela memória disponível. Os arquivos já gerados foram preservados."
++                break
++            }
+             val snapshotFiles = filesByLower.values.toList()
+             setSessionStatus(
+                 ctx.sessionId,
+@@ -2408,7 +2453,8 @@
+             var changedThisRound = 0
+ 
+             // 1. Generate any mandatory missing files flagged by the auditor
+-            val missingFiles = audit.missingFilesToCreate.take(8)
++            val availableFileSlots = (MAX_PROJECT_FILES_TOTAL - filesByLower.size).coerceAtLeast(0)
++            val missingFiles = audit.missingFilesToCreate.take(minOf(2, remainingAutoFixBudget, availableFileSlots))
+             for ((mIdx, missing) in missingFiles.withIndex()) {
+                 setSessionStatus(
+                     ctx.sessionId,
+@@ -2453,6 +2499,13 @@
+                             )
+                         },
+                     )
++                    val retainedChars = filesByLower.values.sumOf { it.content.length.toLong() }
++                    if (filesByLower.size >= MAX_PROJECT_FILES_TOTAL ||
++                        generated.length.toLong() > (MAX_PROJECT_TOTAL_CHARS - retainedChars).coerceAtLeast(0L)
++                    ) {
++                        Log.w(TAG, "Skipped missing file ${missing.path}: safe project size budget reached.")
++                        continue
++                    }
+                     val saved = repository.saveProjectFile(
+                         projectId = projectId,
+                         relativePath = missing.path,
+@@ -2460,6 +2513,7 @@
+                         language = missing.language,
+                         content = generated,
+                     )
++                    remainingAutoFixBudget--
+                     filesByLower[saved.relativePath.lowercase()] = saved
+                     auditFixes.add("Criado ${saved.relativePath}: ${missing.purpose}")
+                     ctx.improvements.add("Criado arquivo faltante ${saved.relativePath}")
+@@ -2483,7 +2537,9 @@
+                         instructions = group.joinToString("\n") { "- ${it.toCompactLine()} | Correção: ${it.fixGuidance}" },
+                     )
+                 }
+-            val repairs = (audit.filesToRepair + extraSentinelRepairs).distinctBy { it.path.lowercase() }.take(MAX_REPAIRS_PER_AUDIT)
++            val repairs = (audit.filesToRepair + extraSentinelRepairs)
++                .distinctBy { it.path.lowercase() }
++                .take(minOf(MAX_REPAIRS_PER_AUDIT, remainingAutoFixBudget))
+             val roundDiagnosisBlock = if (repairs.isNotEmpty() && (round >= 2 || roundBlocking.isNotEmpty())) {
+                 setSessionStatus(
+                     ctx.sessionId,
+@@ -2565,6 +2621,12 @@
+                         },
+                     )
+                     if (repaired != existing.content) {
++                        val retainedChars = filesByLower.values.sumOf { it.content.length.toLong() }
++                        val projectedChars = retainedChars - existing.content.length.toLong() + repaired.length.toLong()
++                        if (projectedChars > MAX_PROJECT_TOTAL_CHARS) {
++                            Log.w(TAG, "Skipped repaired content for ${existing.relativePath}: safe project size budget reached.")
++                            continue
++                        }
+                         val updated = repository.saveProjectFile(
+                             projectId = projectId,
+                             relativePath = existing.relativePath,
+@@ -2573,6 +2635,7 @@
+                             content = repaired,
+                             wasRepaired = true,
+                         )
++                        remainingAutoFixBudget--
+                         filesByLower[existing.relativePath.lowercase()] = updated
+                         val fixEntry = "${existing.relativePath}: ${target.reason}"
+                         auditFixes.add(fixEntry)
+@@ -2626,7 +2689,10 @@
+             ctx.sentinelAutoFixedCount = (initialBlockingCount - unresolvedBlocking.size).coerceAtLeast(0)
+         }
+ 
+-        if (verifiedClean && finalStatic.isEmpty() && !finalSentinelScan.hasBlocking) {
++        if (auditLimitedByMemory) {
++            auditIssues.add("Verificação parcial: revise os módulos restantes com Expandir quando houver memória disponível.")
++        }
++        if (verifiedClean && finalStatic.isEmpty() && !finalSentinelScan.hasBlocking && !auditLimitedByMemory) {
+             auditIssues.clear()
+             auditSummary = "$auditSummary (Aprovado sem bloqueios críticos e fidelidade $lastFidelityScore/10 após ${ctx.reviewPasses} rodada(s) de verificação.)"
+         } else {
+@@ -2690,7 +2756,7 @@
+                 ProjectComplexityTier.ANDROID_APP -> 3
+                 ProjectComplexityTier.STANDARD -> 2
+             }
+-            val plannedWaves = (vision?.recommendedWaves ?: defaultWaves).coerceIn(minWaves, 6)
++            val plannedWaves = (vision?.recommendedWaves ?: defaultWaves).coerceIn(minWaves, 4)
+             if (vision != null && vision.northStarVision.isNotBlank()) {
+                 ctx.strategyTrace = vision.toCompactSummary()
+                 ctx.improvements.add("Visão flagship definida ($plannedWaves ondas planejadas).")
+@@ -2831,9 +2897,18 @@
+                     break
+                 }
+                 if (wavePlan.isComplete || wavePlan.files.isEmpty()) break
++                val remainingFileSlots = (MAX_PROJECT_FILES_TOTAL - generatedByPath.size).coerceAtLeast(0)
++                if (remainingFileSlots == 0) {
++                    Log.w(TAG, "Project reached the safe limit of $MAX_PROJECT_FILES_TOTAL files; further waves were skipped.")
++                    break
++                }
++                val acceptedWaveFiles = wavePlan.files
++                    .filter { it.path.lowercase() !in generatedByPath }
++                    .take(remainingFileSlots)
++                if (acceptedWaveFiles.isEmpty()) break
+                 completedWaves = waveNum
+-                totalPlanned += wavePlan.files.count { it.path.lowercase() !in generatedByPath }
+-                ctx.improvements.add("Onda $waveNum: ${wavePlan.waveFocus} (${wavePlan.files.size} arquivos)")
++                totalPlanned += acceptedWaveFiles.size
++                ctx.improvements.add("Onda $waveNum: ${wavePlan.waveFocus} (${acceptedWaveFiles.size} arquivos)")
+                 forgeProjectWaveFiles(
+                     ctx = ctx,
+                     projectId = projectId,
+@@ -2842,7 +2917,7 @@
+                     waveNumber = waveNum,
+                     plannedWaves = plannedWaves,
+                     waveFocus = wavePlan.waveFocus.take(36),
+-                    filesInWave = wavePlan.files,
++                    filesInWave = acceptedWaveFiles,
+                     generatedByPath = generatedByPath,
+                     failedPaths = failedPaths,
+                     offset = generatedByPath.size,
+@@ -2861,11 +2936,13 @@
+             val totalLines = finalFiles.sumOf { it.lineCount }
+             val finalStatus = when {
+                 finalFiles.isEmpty() -> ProjectStatus.ERROR
+-                failedPaths.isNotEmpty() || ctx.sentinelBlockingRemaining.isNotEmpty() -> ProjectStatus.PARTIAL
++                failedPaths.isNotEmpty() ||
++                    auditIssues.any { it.startsWith("Verificação parcial:") } ||
++                    ctx.sentinelBlockingRemaining.isNotEmpty() -> ProjectStatus.PARTIAL
+                 else -> ProjectStatus.COMPLETE
+             }
+             if (failedPaths.isNotEmpty()) {
+-                auditIssues.add("Arquivos que falharam e podem ser gerados via Expandir: ${failedPaths.joinToString(", ")}")
++                auditIssues.add("Arquivos pendentes (${failedPaths.size}) podem ser continuados por Expandir. A geração interrompeu os módulos restantes ao atingir limites seguros de memória/tamanho.")
+             }
+             repository.updateProjectStats(
+                 projectId = projectId,
