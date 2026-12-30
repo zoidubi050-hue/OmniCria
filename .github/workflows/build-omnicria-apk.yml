@@ -116,6 +116,17 @@ jobs:
           git apply "$PATCH"
           echo "Applied standalone Firebase App Check setup and reusable toolbar entry."
 
+      - name: Apply durable background task recovery
+        if: env.BUILD_KIND == 'gradle-wrapper'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for PATCH in .github/patches/background-persistence.patch .github/patches/background-viewmodel.patch; do
+            git apply --check "$PATCH"
+            git apply "$PATCH"
+          done
+          echo "Applied durable AI task checkpoints, restart recovery, and IO orchestration."
+
       - name: Install Flutter
         if: env.BUILD_KIND == 'flutter'
         uses: subosito/flutter-action@v2
