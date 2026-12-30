@@ -187,6 +187,37 @@ jobs:
 
           db.write_text(source, encoding="utf-8")
           print("Registered PendingGenerationTaskEntity and Room migration 6->7.")
+
+          vm = Path("source/app/src/main/java/com/example/ui/OmniCriaViewModel.kt")
+          vm_source = vm.read_text(encoding="utf-8")
+
+          old_init = """            apiServer.start()
+              resumePendingGenerationTasks()
+          }
+      }"""
+          new_init = """            apiServer.start()
+          }
+      }"""
+          count = vm_source.count(old_init)
+          if count != 1:
+              raise SystemExit(f"Expected one startup recovery call to relocate, found {count}")
+          vm_source = vm_source.replace(old_init, new_init, 1)
+
+          old_anchor = "    fun onPromptChanged(text: String) {"
+          new_anchor = """    // Recovery starts after the ViewModel's StateFlows and properties are initialized.
+      init {
+          viewModelScope.launch(Dispatchers.IO) {
+              resumePendingGenerationTasks()
+          }
+      }
+
+      fun onPromptChanged(text: String) {"""
+          count = vm_source.count(old_anchor)
+          if count != 1:
+              raise SystemExit(f"Expected one ViewModel recovery insertion point, found {count}")
+          vm_source = vm_source.replace(old_anchor, new_anchor, 1)
+          vm.write_text(vm_source, encoding="utf-8")
+          print("Scheduled pending task recovery after ViewModel initialization.")
           PY
 
           grep -q 'PendingGenerationTaskEntity::class' source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
