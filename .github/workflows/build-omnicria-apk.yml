@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/build-omnicria-apk.yml"
       - ".github/scripts/apply-background-reliability.py"
+      - ".github/scripts/apply-generation-memory-guards.py.gz.b64"
       - ".github/scripts/omnicria-cognitive-upgrade.py.gz.b64"
       - ".github/patches/omnicria-appcheck-debug.patch"
       - ".github/patches/background-persistence.patch"
@@ -127,6 +128,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/apply-background-reliability.py
+
+      - name: Apply generation memory safeguards
+        if: env.BUILD_KIND == 'gradle-wrapper'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 --decode .github/scripts/apply-generation-memory-guards.py.gz.b64 | gzip --decompress > .github/scripts/apply-generation-memory-guards.py
+          python3 .github/scripts/apply-generation-memory-guards.py
 
       - name: Apply cognitive and game-production upgrade
         if: env.BUILD_KIND == 'gradle-wrapper'
