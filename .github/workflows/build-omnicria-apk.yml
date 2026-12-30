@@ -12,6 +12,7 @@ on:
       - ".github/patches/background-persistence.patch"
       - ".github/patches/background-viewmodel.patch"
       - ".github/patches/background-database.patch"
+      - ".github/patches/omnicria-generation-memory-fix.patch"
       - "untitled-*.zip"
   workflow_dispatch:
 
@@ -144,6 +145,19 @@ jobs:
           set -euo pipefail
           base64 --decode .github/scripts/omnicria-cognitive-upgrade.py.gz.b64 | gzip --decompress > .github/scripts/apply-omnicria-cognitive-upgrade.py
           python3 .github/scripts/apply-omnicria-cognitive-upgrade.py
+
+      - name: Apply source-level project memory fix
+        if: env.BUILD_KIND == 'gradle-wrapper'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PATCH=".github/patches/omnicria-generation-memory-fix.patch"
+          if ! git apply --check "$PATCH"; then
+            echo "::error::Project memory fix does not match the extracted source. No source files were changed."
+            exit 1
+          fi
+          git apply "$PATCH"
+          echo "Applied source-level per-file scanning and bounded project generation."
 
       - name: Install Flutter
         if: env.BUILD_KIND == 'flutter'
