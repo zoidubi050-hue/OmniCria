@@ -1,6 +1,5 @@
 package com.example
 
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,7 +17,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Configure App Check with launch intent before any UI, ViewModels, or Firebase operations.
-        configureAppCheck(this, intent)
+        configureAppCheck(this)
 
         // STEP 2: Initialize background task coordinator & notification channels.
         OmniCriaTaskCoordinator.init(applicationContext)
@@ -32,12 +31,6 @@ class MainActivity : ComponentActivity() {
                 OmniCriaStudioScreen(viewModel = viewModel)
             }
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        configureAppCheck(this, intent)
     }
 
     override fun onStart() {
