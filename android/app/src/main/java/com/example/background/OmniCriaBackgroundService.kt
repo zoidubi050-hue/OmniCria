@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 private const val SERVICE_TAG = "OmniCriaBgService"
-private const val WAKE_LOCK_TIMEOUT_MS = 30 * 60 * 1000L // 30 min max safety bound
+private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L // bounded long-task CPU protection
 
 /**
  * Compliant dataSync Foreground Service keeping OmniCria generation, research, and project
