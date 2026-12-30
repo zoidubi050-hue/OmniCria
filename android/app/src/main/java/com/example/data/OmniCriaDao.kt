@@ -92,6 +92,15 @@ interface OmniCriaDao {
     @Query("SELECT * FROM sessions WHERE id = :sessionId LIMIT 1")
     suspend fun getSessionById(sessionId: Long): SessionEntity?
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPendingGenerationTask(task: PendingGenerationTaskEntity)
+
+    @Query("SELECT * FROM pending_generation_tasks ORDER BY createdAt ASC")
+    suspend fun getPendingGenerationTasks(): List<PendingGenerationTaskEntity>
+
+    @Query("DELETE FROM pending_generation_tasks WHERE sessionId = :sessionId")
+    suspend fun deletePendingGenerationTask(sessionId: Long)
+
     @Query("SELECT * FROM artifacts WHERE messageId = :messageId ORDER BY id ASC")
     suspend fun getArtifactsForMessage(messageId: Long): List<ArtifactEntity>
 
