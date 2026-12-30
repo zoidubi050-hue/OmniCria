@@ -366,7 +366,7 @@ object AndroidProjectValidator {
         var usesExtendedIcons = false
 
         // Search files individually. Never duplicate a whole generated Android project in memory.
-        val annotationCodegenRegex = Regex("""@(?:Dao|Database|HiltViewModel|AndroidEntryPoint)\\b""")
+        val annotationCodegenRegex = Regex("""@(?:Dao|Database|HiltViewModel|AndroidEntryPoint)\b""")
         val usesAnnotationCodegen = kotlinSources.any { annotationCodegenRegex.containsMatchIn(it.content) }
         val networkMarkers = listOf("retrofit2", "okhttp3", "io.ktor", "coil", "HttpURLConnection", "Firebase")
         val usesNetwork = kotlinSources.any { src -> networkMarkers.any { marker -> src.content.contains(marker) } }
