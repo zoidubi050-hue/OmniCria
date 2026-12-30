@@ -1,0 +1,141 @@
+diff --git a/source/app/src/main/java/com/example/background/OmniCriaTaskCoordinator.kt b/source/app/src/main/java/com/example/background/OmniCriaTaskCoordinator.kt
+index 3219311..8c87649 100644
+--- a/source/app/src/main/java/com/example/background/OmniCriaTaskCoordinator.kt
++++ b/source/app/src/main/java/com/example/background/OmniCriaTaskCoordinator.kt
+@@ -59,7 +59,9 @@ data class BackgroundTaskSnapshot(
+  */
+ object OmniCriaTaskCoordinator {
+ 
+-    val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
++    // AI orchestration, file inspection and project work must never occupy the UI thread.
++    // StateFlow is thread-safe; UI collectors observe updates on their own lifecycle dispatcher.
++    val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+ 
+     val sessionStatuses: MutableStateFlow<Map<Long, GenerationStatus>> = MutableStateFlow(emptyMap())
+     val generationJobsBySession: ConcurrentHashMap<Long, Job> = ConcurrentHashMap()
+diff --git a/source/app/src/main/java/com/example/data/Entities.kt b/source/app/src/main/java/com/example/data/Entities.kt
+index fb104ab..40c2ba8 100644
+--- a/source/app/src/main/java/com/example/data/Entities.kt
++++ b/source/app/src/main/java/com/example/data/Entities.kt
+@@ -36,6 +36,17 @@ data class SessionEntity(
+     val updatedAt: Long = System.currentTimeMillis(),
+ )
+ 
++/** Durable checkpoint for a generation that must be resumed after Android reclaims the process. */
++@Entity(tableName = "pending_generation_tasks")
++data class PendingGenerationTaskEntity(
++    @PrimaryKey val sessionId: Long,
++    val prompt: String,
++    val attachmentPath: String? = null,
++    val attachmentsJson: String? = null,
++    val createdAt: Long = System.currentTimeMillis(),
++    val updatedAt: Long = System.currentTimeMillis(),
++)
++
+ @Entity(
+     tableName = "messages",
+     foreignKeys = [
+diff --git a/source/app/src/main/java/com/example/data/OmniCriaDao.kt b/source/app/src/main/java/com/example/data/OmniCriaDao.kt
+index d0960b6..1ea8cd9 100644
+--- a/source/app/src/main/java/com/example/data/OmniCriaDao.kt
++++ b/source/app/src/main/java/com/example/data/OmniCriaDao.kt
+@@ -92,6 +92,15 @@ interface OmniCriaDao {
+     @Query("SELECT * FROM sessions WHERE id = :sessionId LIMIT 1")
+     suspend fun getSessionById(sessionId: Long): SessionEntity?
+ 
++    @Insert(onConflict = OnConflictStrategy.REPLACE)
++    suspend fun upsertPendingGenerationTask(task: PendingGenerationTaskEntity)
++
++    @Query("SELECT * FROM pending_generation_tasks ORDER BY createdAt ASC")
++    suspend fun getPendingGenerationTasks(): List<PendingGenerationTaskEntity>
++
++    @Query("DELETE FROM pending_generation_tasks WHERE sessionId = :sessionId")
++    suspend fun deletePendingGenerationTask(sessionId: Long)
++
+     @Query("SELECT * FROM artifacts WHERE messageId = :messageId ORDER BY id ASC")
+     suspend fun getArtifactsForMessage(messageId: Long): List<ArtifactEntity>
+ 
+diff --git a/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt b/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
+index bf7375a..f9b4274 100644
+--- a/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
++++ b/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
+@@ -24,8 +24,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
+ 
+         ToolConnectorEntity::class,
++        PendingGenerationTaskEntity::class,
+     ],
+-    version = 6,
++    version = 7,
+     exportSchema = false,
+ )
+ abstract class OmniCriaDatabase : RoomDatabase() {
+@@ -272,6 +273,24 @@ abstract class OmniCriaDatabase : RoomDatabase() {
+             }
+         }
+ 
++        private val MIGRATION_6_7 = object : Migration(6, 7) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                db.execSQL(
++                    """
++                    CREATE TABLE IF NOT EXISTS `pending_generation_tasks` (
++                        `sessionId` INTEGER NOT NULL,
++                        `prompt` TEXT NOT NULL,
++                        `attachmentPath` TEXT,
++                        `attachmentsJson` TEXT,
++                        `createdAt` INTEGER NOT NULL,
++                        `updatedAt` INTEGER NOT NULL,
++                        PRIMARY KEY(`sessionId`)
++                    )
++                    """.trimIndent()
++                )
++            }
++        }
++
+         fun getInstance(context: Context): OmniCriaDatabase =
+             instance ?: synchronized(this) {
+                 instance ?: Room.databaseBuilder(
+@@ -285,6 +304,7 @@ abstract class OmniCriaDatabase : RoomDatabase() {
+                         MIGRATION_3_4,
+                         MIGRATION_4_5,
+                         MIGRATION_5_6,
++                        MIGRATION_6_7,
+                     )
+                     .build()
+                     .also { instance = it }
+diff --git a/source/app/src/main/java/com/example/data/OmniCriaRepository.kt b/source/app/src/main/java/com/example/data/OmniCriaRepository.kt
+index 16a8167..596bd94 100644
+--- a/source/app/src/main/java/com/example/data/OmniCriaRepository.kt
++++ b/source/app/src/main/java/com/example/data/OmniCriaRepository.kt
+@@ -37,6 +37,31 @@ class OmniCriaRepository(
+     suspend fun getMessages(sessionId: Long): List<MessageEntity> =
+         dao.getMessagesForSession(sessionId)
+ 
++    suspend fun savePendingGenerationTask(
++        sessionId: Long,
++        prompt: String,
++        attachmentPath: String?,
++        attachmentsJson: String?,
++    ) {
++        val now = System.currentTimeMillis()
++        dao.upsertPendingGenerationTask(
++            PendingGenerationTaskEntity(
++                sessionId = sessionId,
++                prompt = prompt,
++                attachmentPath = attachmentPath,
++                attachmentsJson = attachmentsJson,
++                createdAt = now,
++                updatedAt = now,
++            )
++        )
++    }
++
++    suspend fun getPendingGenerationTasks(): List<PendingGenerationTaskEntity> =
++        dao.getPendingGenerationTasks()
++
++    suspend fun clearPendingGenerationTask(sessionId: Long) =
++        dao.deletePendingGenerationTask(sessionId)
++
+     suspend fun createSession(title: String): Long =
+         dao.insertSession(
+             SessionEntity(
+@@ -...
