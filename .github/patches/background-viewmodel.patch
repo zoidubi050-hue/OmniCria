@@ -2,14 +2,13 @@ diff --git a/source/app/src/main/java/com/example/ui/OmniCriaViewModel.kt b/sour
 index 0a43459..841471b 100644
 --- a/source/app/src/main/java/com/example/ui/OmniCriaViewModel.kt
 +++ b/source/app/src/main/java/com/example/ui/OmniCriaViewModel.kt
-@@ -384,5 +384,6 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
+@@ -384,5 +384,5 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
          OmniCriaTaskCoordinator.init(application)
          viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
              apiServer.start()
-+            resumePendingGenerationTasks()
          }
      }
-@@ -424,4 +425,41 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
+@@ -424,4 +425,48 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
          initialValue = emptyList(),
      )
  
@@ -47,6 +46,13 @@ index 0a43459..841471b 100644
 +                overrideAttachments = attachments,
 +                isRetry = true,
 +            )
++        }
++    }
++
++    // Run recovery only after all ViewModel properties and StateFlows have been initialized.
++    init {
++        viewModelScope.launch(Dispatchers.IO) {
++            resumePendingGenerationTasks()
 +        }
 +    }
 +
