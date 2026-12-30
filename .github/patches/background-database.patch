@@ -29,7 +29,7 @@ diff --git a/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt b/sou
 +            }
 +        }
 +
-         fun getInstance(context: Context) =
+         fun getInstance(context: Context): OmniCriaDatabase =
 @@ -285,4 +303,5 @@
                          MIGRATION_3_4,
                          MIGRATION_4_5,
