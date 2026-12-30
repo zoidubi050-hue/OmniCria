@@ -365,7 +365,13 @@ object AndroidProjectValidator {
         val missingOptIns = mutableListOf<String>()
         var usesExtendedIcons = false
 
-        val coreCombinedSource = kotlinSources.joinToString("\n") { it.content }
+        // Search files individually. Never duplicate a whole generated Android project in memory.
+        val annotationCodegenRegex = Regex("""@(?:Dao|Database|HiltViewModel|AndroidEntryPoint)\\b""")
+        val usesAnnotationCodegen = kotlinSources.any { annotationCodegenRegex.containsMatchIn(it.content) }
+        val networkMarkers = listOf("retrofit2", "okhttp3", "io.ktor", "coil", "HttpURLConnection", "Firebase")
+        val usesNetwork = kotlinSources.any { src -> networkMarkers.any { marker -> src.content.contains(marker) } }
+        val hasEdgeToEdge = kotlinSources.any { it.content.contains("enableEdgeToEdge") }
+
         kotlinSources.forEach { src ->
             val pathNorm = src.relativePath.replace('\\', '/')
             val javaIdx = pathNorm.indexOf("/src/main/java/").takeIf { it >= 0 }?.plus("/src/main/java/".length)
@@ -450,8 +456,6 @@ object AndroidProjectValidator {
         }
 
         // 7b. KSP plugin check when Room or Hilt annotations are used
-        val usesAnnotationCodegen = Regex("""@(?:Dao|Database|HiltViewModel|AndroidEntryPoint)\b""")
-            .containsMatchIn(coreCombinedSource)
         if (usesAnnotationCodegen && appGradle != null) {
             val hasKspOrKapt = appGradle.content.contains("ksp") || appGradle.content.contains("kapt")
             if (!hasKspOrKapt) {
@@ -475,8 +479,6 @@ object AndroidProjectValidator {
         }
 
         // 9. INTERNET permission check when networking/Coil/Ktor/Retrofit used
-        val usesNetwork = listOf("retrofit2", "okhttp3", "io.ktor", "coil", "HttpURLConnection", "Firebase")
-            .any { coreCombinedSource.contains(it) }
         if (usesNetwork && manifest != null) {
             if (!manifest.content.contains("android.permission.INTERNET")) {
                 addFail(
@@ -491,7 +493,6 @@ object AndroidProjectValidator {
 
         // 10. Edge-to-edge & namespace hygiene
         if (usesCompose && kotlinSources.isNotEmpty()) {
-            val hasEdgeToEdge = coreCombinedSource.contains("enableEdgeToEdge")
             if (hasEdgeToEdge) {
                 addPass("UI", "Edge-to-Edge", "enableEdgeToEdge() configurado.")
             } else {
