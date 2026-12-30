@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/build-omnicria-apk.yml"
+      - ".github/scripts/apply-background-reliability.py"
       - ".github/patches/omnicria-appcheck-debug.patch"
       - ".github/patches/background-persistence.patch"
       - ".github/patches/background-viewmodel.patch"
@@ -124,93 +125,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for PATCH in .github/patches/background-persistence.patch .github/patches/background-viewmodel.patch; do
-            git apply --check "$PATCH"
-            git apply "$PATCH"
-          done
-
-          python3 - <<'PY'
-          from pathlib import Path
-
-          db = Path("source/app/src/main/java/com/example/data/OmniCriaDatabase.kt")
-          source = db.read_text(encoding="utf-8")
-
-          def replace_once(old: str, new: str, label: str) -> None:
-              global source
-              count = source.count(old)
-              if count != 1:
-                  raise SystemExit(f"Expected one {label} anchor, found {count}")
-              source = source.replace(old, new, 1)
-
-          replace_once(
-              """        ToolConnectorEntity::class,
-              ],
-              version = 6,""",
-              """        ToolConnectorEntity::class,
-                  PendingGenerationTaskEntity::class,
-              ],
-              version = 7,""",
-              "Room entity/version",
-          )
-
-          migration = '''        private val MIGRATION_6_7 = object : Migration(6, 7) {
-              override fun migrate(db: SupportSQLiteDatabase) {
-                  db.execSQL(
-                      """
-                      CREATE TABLE IF NOT EXISTS `pending_generation_tasks` (
-                          `sessionId` INTEGER NOT NULL,
-                          `prompt` TEXT NOT NULL,
-                          `attachmentPath` TEXT,
-                          `attachmentsJson` TEXT,
-                          `createdAt` INTEGER NOT NULL,
-                          `updatedAt` INTEGER NOT NULL,
-                          PRIMARY KEY(`sessionId`)
-                      )
-                      """.trimIndent()
-                  )
-              }
-          }
-
-          '''
-
-          replace_once(
-              "        fun getInstance(context: Context): OmniCriaDatabase =",
-              migration + "        fun getInstance(context: Context): OmniCriaDatabase =",
-              "Room 6-to-7 migration insertion",
-          )
-
-          replace_once(
-              "                        MIGRATION_5_6,\n                    )",
-              "                        MIGRATION_5_6,\n                        MIGRATION_6_7,\n                    )",
-              "Room migration registration",
-          )
-
-          db.write_text(source, encoding="utf-8")
-          print("Registered PendingGenerationTaskEntity and Room migration 6->7.")
-
-          vm = Path("source/app/src/main/java/com/example/ui/OmniCriaViewModel.kt")
-          vm_source = vm.read_text(encoding="utf-8")
-
-          old_init = "            apiServer.start()\n            resumePendingGenerationTasks()\n        }\n    }"
-          new_init = "            apiServer.start()\n        }\n    }"
-          count = vm_source.count(old_init)
-          if count != 1:
-              raise SystemExit(f"Expected one startup recovery call to relocate, found {count}")
-          vm_source = vm_source.replace(old_init, new_init, 1)
-
-          old_anchor = "    fun onPromptChanged(text: String) {"
-          new_anchor = "    // Recovery starts after ViewModel initialization.\n    init {\n        viewModelScope.launch(Dispatchers.IO) {\n            resumePendingGenerationTasks()\n        }\n    }\n\n    fun onPromptChanged(text: String) {"
-          count = vm_source.count(old_anchor)
-          if count != 1:
-              raise SystemExit(f"Expected one ViewModel recovery insertion point, found {count}")
-          vm_source = vm_source.replace(old_anchor, new_anchor, 1)
-          vm.write_text(vm_source, encoding="utf-8")
-          print("Scheduled pending task recovery after ViewModel initialization.")
-          PY
-
-          grep -q 'PendingGenerationTaskEntity::class' source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
-          grep -q 'MIGRATION_6_7' source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
-          echo "Applied durable AI task checkpoints, restart recovery, and IO orchestration."
+          python3 .github/scripts/apply-background-reliability.py
 
       - name: Install Flutter
         if: env.BUILD_KIND == 'flutter'
