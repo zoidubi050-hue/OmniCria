@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Refresh
@@ -138,6 +139,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun OmniCriaStudioScreen(
     viewModel: OmniCriaViewModel,
+    onOpenAppCheckSetup: () -> Unit = {},
+    showAppCheckSetupButton: Boolean = false,
 ) {
     val studioState by viewModel.studioState.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
@@ -313,6 +316,8 @@ fun OmniCriaStudioScreen(
                                 onOpenVoiceSettings = { showVoiceSettingsSheet = true },
                                 onOpenMemoryHub = viewModel::openMemoryHub,
                                 onOpenApiHub = viewModel::openApiHub,
+                                onOpenAppCheckSetup = onOpenAppCheckSetup,
+                                showAppCheckSetupButton = showAppCheckSetupButton,
                                 onNewSession = viewModel::startNewSession,
                             )
                         },
@@ -673,6 +678,8 @@ private fun StudioTopBar(
     onOpenVoiceSettings: () -> Unit,
     onOpenMemoryHub: () -> Unit,
     onOpenApiHub: () -> Unit,
+    onOpenAppCheckSetup: () -> Unit,
+    showAppCheckSetupButton: Boolean,
     onNewSession: () -> Unit,
 ) {
     Surface(
@@ -765,6 +772,20 @@ private fun StudioTopBar(
                                     .background(MaterialTheme.colorScheme.secondary),
                             )
                         }
+                    }
+                }
+
+                if (showAppCheckSetupButton) {
+                    IconButton(
+                        onClick = onOpenAppCheckSetup,
+                        modifier = Modifier.testTag("app_check_setup_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = "Configurar autenticação da IA",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(21.dp),
+                        )
                     }
                 }
 
