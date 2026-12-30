@@ -141,6 +141,13 @@ jobs:
           flutter pub get
           flutter build apk --debug
 
+      - name: Restore stable debug signing key
+        if: env.BUILD_KIND == 'gradle-wrapper'
+        uses: actions/cache@v4
+        with:
+          path: source/debug.keystore
+          key: omnicria-debug-keystore-v1
+
       - name: Generate missing debug keystore
         if: env.BUILD_KIND == 'gradle-wrapper'
         run: |
