@@ -4,25 +4,16 @@ on:
   push:
     branches: [main]
     paths:
-      - ".github/workflows/build-omnicria-apk.yml"
-      - ".github/scripts/apply-background-reliability.py"
-      - ".github/scripts/apply-generation-memory-guards.py.gz.b64"
-      - ".github/scripts/omnicria-cognitive-upgrade.py.gz.b64"
-      - ".github/patches/omnicria-appcheck-debug.patch"
-      - ".github/patches/background-persistence.patch"
-      - ".github/patches/background-viewmodel.patch"
-      - ".github/patches/background-database.patch"
-      - ".github/patches/omnicria-generation-memory-fix.patch"
-      - "untitled-*.zip"
       - "android/**"
+      - ".github/workflows/build-omnicria-apk.yml"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
-    name: Compile Android APK
+    name: Compile extracted Android project
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -41,7 +32,7 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Install common Android SDK platforms
+      - name: Install Android SDK platforms
         run: |
           sdkmanager --install \
             "platforms;android-34" \
@@ -51,164 +42,25 @@ jobs:
             "build-tools;35.0.0" \
             "build-tools;36.0.0"
 
-      - name: Select and extract newest source archive
-        shell: bash
+      - name: Verify extracted project
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          archives=(untitled-*.zip)
-          if (( ${#archives[@]} == 0 )); then
-            echo "::error::No untitled-*.zip source archive found in repository root."
-            exit 1
-          fi
-          ARCHIVE="$(ls -1t -- "${archives[@]}" | head -n 1)"
-          echo "Selected source archive: $ARCHIVE"
-          echo "SOURCE_ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
-          mkdir -p source
-          unzip -q "$ARCHIVE" -d source
-          echo "Extracted files:"
-          find source -maxdepth 3 -type f | head -100
-
-      - name: Preserve exact source ZIP and extracted project for verification
-        if: always()
-        run: |
-          mkdir -p diagnostics
-          cp "$SOURCE_ARCHIVE" diagnostics/OmniCria-original-source.zip
-          zip -qr diagnostics/OmniCria-extracted-source.zip source \
-            -x "source/**/build/*" "source/**/.gradle/*" "source/**/node_modules/*"
-      - name: Upload source verification bundle
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: OmniCria-Source-Verification
-          path: diagnostics/*.zip
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Detect Android project
-        shell: bash
-        run: |
-          set -euo pipefail
-          FLUTTER_PROJECT="$(find source -name pubspec.yaml -type f -print -quit || true)"
-          if [[ -n "$FLUTTER_PROJECT" ]]; then
-            PROJECT_DIR="$(dirname "$FLUTTER_PROJECT")"
-            echo "Detected Flutter project: $PROJECT_DIR"
-            echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-            echo "BUILD_KIND=flutter" >> "$GITHUB_ENV"
-          else
-            GRADLE_WRAPPER="$(find source -type f -name gradlew -print -quit || true)"
-            if [[ -n "$GRADLE_WRAPPER" ]]; then
-              PROJECT_DIR="$(dirname "$GRADLE_WRAPPER")"
-              echo "Detected Gradle Android project: $PROJECT_DIR"
-              chmod +x "$GRADLE_WRAPPER"
-              echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-              echo "BUILD_KIND=gradle-wrapper" >> "$GITHUB_ENV"
-            else
-              echo "::error::No Flutter pubspec.yaml or Gradle wrapper (gradlew) found in the ZIP."
-              echo "Project files:"
-              find source -maxdepth 5 -type f | head -250
-              exit 1
-            fi
-          fi
-
-      - name: Extract Android project into repository
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -f android/gradlew ]]; then
-            echo "Android source tree already extracted; preserving direct project files."
-            exit 0
-          fi
-          mkdir -p android
-          cp -a source/. android/
-          rm -rf android/.gradle android/.kotlin android/build android/app/build
-          rm -f android/local.properties android/debug.keystore
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add android/
-          if git diff --cached --quiet; then
-            echo "No extracted source changes to commit."
-          else
-            git commit -m "Extract OmniCria Android project into repository"
-            git push origin HEAD:main
-          fi
-
-      - name: Apply standalone Firebase App Check setup when needed
-        if: env.BUILD_KIND == 'gradle-wrapper'
-        shell: bash
-        run: |
-          set -euo pipefail
-          PATCH=".github/patches/omnicria-appcheck-debug.patch"
-          if ! git apply --check "$PATCH"; then
-            echo "::error::Firebase App Check setup patch does not match the extracted source. Refusing to build an APK without the setup screen."
-            exit 1
-          fi
-          git apply "$PATCH"
-          echo "Applied standalone Firebase App Check setup and reusable toolbar entry."
-
-      - name: Apply durable background task recovery
-        if: env.BUILD_KIND == 'gradle-wrapper'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 .github/scripts/apply-background-reliability.py
-
-      - name: Apply generation memory safeguards
-        if: env.BUILD_KIND == 'gradle-wrapper'
-        shell: bash
-        run: |
-          set -euo pipefail
-          base64 --decode .github/scripts/apply-generation-memory-guards.py.gz.b64 | gzip --decompress > .github/scripts/apply-generation-memory-guards.py
-          python3 .github/scripts/apply-generation-memory-guards.py
-
-      - name: Apply cognitive and game-production upgrade
-        if: env.BUILD_KIND == 'gradle-wrapper'
-        shell: bash
-        run: |
-          set -euo pipefail
-          base64 --decode .github/scripts/omnicria-cognitive-upgrade.py.gz.b64 | gzip --decompress > .github/scripts/apply-omnicria-cognitive-upgrade.py
-          python3 .github/scripts/apply-omnicria-cognitive-upgrade.py
-
-      - name: Apply source-level project memory fix
-        if: env.BUILD_KIND == 'gradle-wrapper'
-        shell: bash
-        run: |
-          set -euo pipefail
-          PATCH=".github/patches/omnicria-generation-memory-fix.patch"
-          if ! git apply --check "$PATCH"; then
-            echo "::error::Project memory fix does not match the extracted source. No source files were changed."
-            exit 1
-          fi
-          git apply "$PATCH"
-          echo "Applied source-level per-file scanning and bounded project generation."
-
-      - name: Install Flutter
-        if: env.BUILD_KIND == 'flutter'
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      - name: Compile Flutter APK
-        if: env.BUILD_KIND == 'flutter'
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          flutter pub get
-          flutter build apk --debug
+          test -f android/settings.gradle.kts
+          test -f android/app/build.gradle.kts
+          test -f android/gradlew
+          chmod +x android/gradlew
+          echo "Building directly from android/ (repository source tree)."
 
       - name: Restore stable debug signing key
-        if: env.BUILD_KIND == 'gradle-wrapper'
         uses: actions/cache@v4
         with:
-          path: source/debug.keystore
+          path: android/debug.keystore
           key: omnicria-debug-keystore-v1
 
       - name: Generate missing debug keystore
-        if: env.BUILD_KIND == 'gradle-wrapper'
         run: |
-          if [[ ! -f source/debug.keystore ]]; then
+          if [[ ! -f android/debug.keystore ]]; then
             keytool -genkeypair -v \
-              -keystore source/debug.keystore \
+              -keystore android/debug.keystore \
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
@@ -218,40 +70,21 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Compile Gradle APK
-        if: env.BUILD_KIND == 'gradle-wrapper'
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Compile extracted source
+        working-directory: android
         run: ./gradlew --no-daemon --stacktrace assembleDebug
 
-      - name: Package extracted source for inspection
+      - name: Verify APK
         run: |
-          rm -f source/debug.keystore
-          zip -qr OmniCria-extracted-source.zip source \
-            -x "source/**/build/*" "source/**/.gradle/*" "source/**/node_modules/*" "source/**/local.properties"
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          ls -lh "$APK"
+          sha256sum "$APK"
 
-      - name: Upload extracted source
-        uses: actions/upload-artifact@v4
-        with:
-          name: OmniCria-Extracted-Source
-          path: OmniCria-extracted-source.zip
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Collect APK files
-        run: |
-          mkdir -p dist
-          find source -type f -name "*.apk" -print -exec cp {} dist/ \;
-          if ! find dist -maxdepth 1 -type f -name "*.apk" | grep -q .; then
-            echo "::error::The build finished without producing an APK."
-            exit 1
-          fi
-          ls -lh dist
-          sha256sum dist/*.apk
-
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: OmniCria-APK
-          path: dist/*.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
