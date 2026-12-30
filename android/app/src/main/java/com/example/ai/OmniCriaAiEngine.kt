@@ -36,6 +36,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
+private const val STREAM_UI_SNAPSHOT_INTERVAL_CHARS = 16_384
 private const val TAG = "OmniCriaAiEngine"
 private const val ROUTER_PRIMARY_TIMEOUT_MS = 35_000L
 private const val ROUTER_FALLBACK_TIMEOUT_MS = 30_000L
@@ -1502,16 +1503,22 @@ class OmniCriaAiEngine(
             val chat = model.startChat(history = safeHistory)
             val accumulated = StringBuilder()
             var emitted = false
+            var lastUiSnapshotLength = 0
             chat.sendMessageStream(messageContent).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     accumulated.append(delta)
                     emitted = true
-                    onDelta(accumulated.toString())
+                    if (accumulated.length - lastUiSnapshotLength >= STREAM_UI_SNAPSHOT_INTERVAL_CHARS) {
+                        lastUiSnapshotLength = accumulated.length
+                        onDelta(accumulated.toString())
+                    }
                 }
             }
             if (!emitted) throw IllegalStateException("Resposta vazia do modelo.")
-            accumulated.toString()
+            val finalText = accumulated.toString()
+            if (lastUiSnapshotLength != finalText.length) onDelta(finalText)
+            finalText
         }
     }
 
@@ -1687,15 +1694,25 @@ class OmniCriaAiEngine(
         ) { model ->
             val accumulated = StringBuilder()
             var emitted = false
+            var lastUiSnapshotLength = 0
             model.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     accumulated.append(delta)
                     emitted = true
-                    onDelta(accumulated.toString())
+                    if (accumulated.length - lastUiSnapshotLength >= STREAM_UI_SNAPSHOT_INTERVAL_CHARS) {
+                        lastUiSnapshotLength = accumulated.length
+                        onDelta(accumulated.toString())
+                    }
                 }
             }
-            if (!emitted) currentDraft else accumulated.toString()
+            if (!emitted) {
+                currentDraft
+            } else {
+                val finalText = accumulated.toString()
+                if (lastUiSnapshotLength != finalText.length) onDelta(finalText)
+                finalText
+            }
         }
     }
 
