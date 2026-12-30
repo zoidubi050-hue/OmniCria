@@ -235,12 +235,51 @@ class AdaptiveLearningEngine(
         files: List<ProjectFileEntity>,
     ): SyntheticSimulationReport {
         val scenarios = mutableListOf<SyntheticScenarioResult>()
-        val allCode = files.joinToString("\n") { "// FILE: ${it.relativePath}\n${it.content}" }
+        // Stream through file strings one at a time. Never concatenate an entire generated
+        // project into a second giant String: large multi-file projects can exceed the app heap.
+        val secretRegex = Regex(
+            """(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\\-_]{35}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|postgres://[^:\\s]+:[^@\\s]+@|sk-[A-Za-z0-9]{20,})"""
+        )
+        val forceUnwrapRegex = Regex("""\\b[a-zA-Z_]\\w*\\s*!!\\s*[.\\)]""")
+        val sqlInjectionRegex = Regex(
+            """(SELECT|DELETE|UPDATE|INSERT)\\s+.{0,40}(\\+\\s*[a-zA-Z_]\\w*|\\$\\{[a-zA-Z_])""",
+            RegexOption.IGNORE_CASE,
+        )
+        val cleartextHttpRegex = Regex(
+            """http://(?!(localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2|schemas\\.android\\.com|www\\.w3\\.org))""",
+            RegexOption.IGNORE_CASE,
+        )
+        val threadSleepRegex = Regex("""\\bThread\\.sleep\\s*\\(""")
+        val networkRegex = Regex("""(fetch\\(|OkHttp|Retrofit|http\\.|requests\\.|axios\\.)""")
+        val errorHandlingRegex = Regex("""(try\\s*\\{|catch\\s*\\(|\\.catch\\(|except\\b)""", RegexOption.IGNORE_CASE)
+        val dangerousHtmlRegex = Regex("""(dangerouslySetInnerHTML|\\.innerHTML\\s*=|\\beval\\()""")
+
+        var hasHardcodedSecret = false
+        var hasUnsafeForceUnwrap = 0
+        var hasSqlInjectionRisk = false
+        var cleartextMatches = 0
+        var hasThreadSleep = false
+        var hasNetwork = false
+        var hasNetworkErrorHandling = false
+        var hasDangerousHtml = false
+
+        files.forEach { file ->
+            val code = file.content
+            if (!hasHardcodedSecret && secretRegex.containsMatchIn(code)) hasHardcodedSecret = true
+            if (hasUnsafeForceUnwrap <= 2) {
+                hasUnsafeForceUnwrap += forceUnwrapRegex.findAll(code).count()
+            }
+            if (!hasSqlInjectionRisk && sqlInjectionRegex.containsMatchIn(code)) hasSqlInjectionRisk = true
+            if (cleartextMatches < 1_000) {
+                cleartextMatches += cleartextHttpRegex.findAll(code).take(1_000 - cleartextMatches).count()
+            }
+            if (!hasThreadSleep && threadSleepRegex.containsMatchIn(code)) hasThreadSleep = true
+            if (!hasNetwork && networkRegex.containsMatchIn(code)) hasNetwork = true
+            if (!hasNetworkErrorHandling && errorHandlingRegex.containsMatchIn(code)) hasNetworkErrorHandling = true
+            if (!hasDangerousHtml && dangerousHtmlRegex.containsMatchIn(code)) hasDangerousHtml = true
+        }
 
         // 1. Secrets
-        val hasHardcodedSecret = Regex(
-            """(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{35}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|postgres://[^:\s]+:[^@\s]+@|sk-[A-Za-z0-9]{20,})"""
-        ).containsMatchIn(allCode)
         scenarios += SyntheticScenarioResult(
             name = "Vazamento de segredos",
             passed = !hasHardcodedSecret,
@@ -248,7 +287,6 @@ class AdaptiveLearningEngine(
         )
 
         // 2. Null safety
-        val hasUnsafeForceUnwrap = Regex("""\b[a-zA-Z_]\w*\s*!!\s*[.\)]""").findAll(allCode).count()
         scenarios += SyntheticScenarioResult(
             name = "Estabilidade null-safety",
             passed = hasUnsafeForceUnwrap <= 2,
@@ -256,10 +294,6 @@ class AdaptiveLearningEngine(
         )
 
         // 3. SQL string-concatenation injection check
-        val hasSqlInjectionRisk = Regex(
-            """(SELECT|DELETE|UPDATE|INSERT)\s+.{0,40}(\+\s*[a-zA-Z_]\w*|\$\{[a-zA-Z_])""",
-            RegexOption.IGNORE_CASE,
-        ).containsMatchIn(allCode)
         scenarios += SyntheticScenarioResult(
             name = "Proteção contra SQLi",
             passed = !hasSqlInjectionRisk,
@@ -267,8 +301,6 @@ class AdaptiveLearningEngine(
         )
 
         // 4. Cleartext HTTP endpoints
-        val cleartextMatches = Regex("""http://(?!(localhost|127\.0\.0\.1|10\.0\.2\.2|schemas\.android\.com|www\.w3\.org))""", RegexOption.IGNORE_CASE)
-            .findAll(allCode).count()
         scenarios += SyntheticScenarioResult(
             name = "Transporte HTTPS",
             passed = cleartextMatches == 0,
@@ -276,7 +308,6 @@ class AdaptiveLearningEngine(
         )
 
         // 5. Blocking Thread.sleep / busy loops
-        val hasThreadSleep = Regex("""\bThread\.sleep\s*\(""").containsMatchIn(allCode)
         scenarios += SyntheticScenarioResult(
             name = "Fluidez / não bloqueio",
             passed = !hasThreadSleep,
@@ -284,18 +315,15 @@ class AdaptiveLearningEngine(
         )
 
         // 6. Network error handling
-        val hasNetwork = Regex("""(fetch\(|OkHttp|Retrofit|http\.|requests\.|axios\.)""").containsMatchIn(allCode)
         if (hasNetwork) {
-            val hasErrorHandling = Regex("""(try\s*\{|catch\s*\(|\.catch\(|except\b)""").containsMatchIn(allCode)
             scenarios += SyntheticScenarioResult(
                 name = "Queda de rede / timeout",
-                passed = hasErrorHandling,
-                detail = if (hasErrorHandling) "Tratamento de exceção presente em chamadas externas." else "Chamadas de rede sem try/catch/except evidente.",
+                passed = hasNetworkErrorHandling,
+                detail = if (hasNetworkErrorHandling) "Tratamento de exceção presente em chamadas externas." else "Chamadas de rede sem try/catch/except evidente.",
             )
         }
 
         // 7. Dangerous HTML / eval
-        val hasDangerousHtml = Regex("""(dangerouslySetInnerHTML|\.innerHTML\s*=|\beval\()""").containsMatchIn(allCode)
         scenarios += SyntheticScenarioResult(
             name = "Injeção de script / eval",
             passed = !hasDangerousHtml,
