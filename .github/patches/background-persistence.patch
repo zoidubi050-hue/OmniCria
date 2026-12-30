@@ -54,51 +54,6 @@ index d0960b6..1ea8cd9 100644
 +
      @Query("SELECT * FROM artifacts WHERE messageId = :messageId ORDER BY id ASC")
      suspend fun getArtifactsForMessage(messageId: Long): List<ArtifactEntity>
-diff --git a/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt b/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
-index bf7375a..f9b4274 100644
---- a/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
-+++ b/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
-@@ -24,7 +24,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
- 
-         ToolConnectorEntity::class,
-+        PendingGenerationTaskEntity::class,
-     ],
--    version = 6,
-+    version = 7,
-     exportSchema = false,
- )
- abstract class OmniCriaDatabase : RoomDatabase() {
-@@ -272,4 +273,22 @@ abstract class OmniCriaDatabase : RoomDatabase() {
-             }
-         }
- 
-+        private val MIGRATION_6_7 = object : Migration(6, 7) {
-+            override fun migrate(db: SupportSQLiteDatabase) {
-+                db.execSQL(
-+                    """
-+                    CREATE TABLE IF NOT EXISTS `pending_generation_tasks` (
-+                        `sessionId` INTEGER NOT NULL,
-+                        `prompt` TEXT NOT NULL,
-+                        `attachmentPath` TEXT,
-+                        `attachmentsJson` TEXT,
-+                        `createdAt` INTEGER NOT NULL,
-+                        `updatedAt` INTEGER NOT NULL,
-+                        PRIMARY KEY(`sessionId`)
-+                    )
-+                    """.trimIndent()
-+                )
-+            }
-+        }
-+
-         fun getInstance(context: Context): OmniCriaDatabase =
-@@ -285,6 +304,7 @@ abstract class OmniCriaDatabase : RoomDatabase() {
-                         MIGRATION_3_4,
-                         MIGRATION_4_5,
-                         MIGRATION_5_6,
-+                        MIGRATION_6_7,
-                     )
-                     .build()
-                     .also { instance = it }
 diff --git a/source/app/src/main/java/com/example/data/OmniCriaRepository.kt b/source/app/src/main/java/com/example/data/OmniCriaRepository.kt
 index 16a8167..596bd94 100644
 --- a/source/app/src/main/java/com/example/data/OmniCriaRepository.kt
