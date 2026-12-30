@@ -1,13 +1,13 @@
 diff --git a/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt b/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
 --- a/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
 +++ b/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt
-@@ -26,3 +26,4 @@
+@@ -26,4 +26,4 @@
          ToolConnectorEntity::class,
-+        PendingGenerationTaskEntity::class,
      ],
 -    version = 6,
 +    version = 7,
-@@ -272,4 +273,22 @@
+     exportSchema = false,
+@@ -272,4 +272,22 @@
              }
          }
  
@@ -29,8 +29,8 @@ diff --git a/source/app/src/main/java/com/example/data/OmniCriaDatabase.kt b/sou
 +            }
 +        }
 +
-         fun getInstance(context: Context): OmniCriaDatabase =
-@@ -285,4 +304,5 @@
+         fun getInstance(context: Context) =
+@@ -285,4 +303,5 @@
                          MIGRATION_3_4,
                          MIGRATION_4_5,
                          MIGRATION_5_6,
