@@ -14,10 +14,11 @@ on:
       - ".github/patches/background-database.patch"
       - ".github/patches/omnicria-generation-memory-fix.patch"
       - "untitled-*.zip"
+      - "android/**"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -108,6 +109,28 @@ jobs:
               find source -maxdepth 5 -type f | head -250
               exit 1
             fi
+          fi
+
+      - name: Extract Android project into repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f android/gradlew ]]; then
+            echo "Android source tree already extracted; preserving direct project files."
+            exit 0
+          fi
+          mkdir -p android
+          cp -a source/. android/
+          rm -rf android/.gradle android/.kotlin android/build android/app/build
+          rm -f android/local.properties android/debug.keystore
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add android/
+          if git diff --cached --quiet; then
+            echo "No extracted source changes to commit."
+          else
+            git commit -m "Extract OmniCria Android project into repository"
+            git push origin HEAD:main
           fi
 
       - name: Apply standalone Firebase App Check setup when needed
