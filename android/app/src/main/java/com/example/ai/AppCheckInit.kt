@@ -1,12 +1,9 @@
 package com.example.ai
 
 import android.content.Context
-import android.content.Intent
 import android.util.Log
-import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
-import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -14,69 +11,55 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 private const val TAG = "AppCheckInit"
-
-private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
-private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
-private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 private val appCheckProviderInstalled = AtomicBoolean(false)
 
-fun configureAppCheck(context: Context, intent: Intent?) {
+/**
+ * Install the production reCAPTCHA Enterprise attestation provider for every build type.
+ *
+ * Debug builds intentionally do not use DebugAppCheckProviderFactory: debug tokens require
+ * manual allow-list registration in Firebase and are unsafe to distribute inside APKs.
+ * The same registered Android reCAPTCHA key is used by both debug and release builds.
+ */
+fun configureAppCheck(context: Context) {
+    if (appCheckProviderInstalled.get()) return
+
     try {
         if (FirebaseApp.getApps(context).isEmpty()) {
             FirebaseApp.initializeApp(context)
         }
+        check(FirebaseApp.getApps(context).isNotEmpty()) {
+            "Firebase não foi inicializado. Verifique google-services.json."
+        }
 
-        if (BuildConfig.DEBUG) {
-            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.trim()
+        val resId = context.resources.getIdentifier(
+            RECAPTCHA_SITE_KEY_RES,
+            "string",
+            context.packageName,
+        )
+        check(resId != 0) {
+            "A chave reCAPTCHA Enterprise não foi incluída no APK."
+        }
 
-            if (!debugToken.isNullOrEmpty()) {
-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
-                val prefs = context.getSharedPreferences(
-                    "$DEBUG_STORE_PREFIX$persistenceKey",
-                    Context.MODE_PRIVATE
-                )
-                // Synchronous commit is required so the secret is persisted before provider initialization.
-                prefs.edit()
-                    .putString(DEBUG_SECRET_KEY, debugToken)
-                    .commit()
-                Log.d(TAG, "App Check debug secret configured successfully.")
-            } else {
-                Log.w(TAG, "No debug token found in Intent extra.")
-            }
+        val siteKey = context.getString(resId).trim()
+        check(siteKey.isNotEmpty()) {
+            "A chave reCAPTCHA Enterprise está vazia."
+        }
 
-            if (appCheckProviderInstalled.compareAndSet(false, true)) {
+        if (appCheckProviderInstalled.compareAndSet(false, true)) {
+            try {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                    DebugAppCheckProviderFactory.getInstance()
+                    RecaptchaAppCheckProviderFactory.getInstance(siteKey),
                 )
-                Log.d(TAG, "DebugAppCheckProviderFactory installed.")
-            }
-        } else {
-            if (appCheckProviderInstalled.get()) return
-            val resId = context.resources.getIdentifier(
-                RECAPTCHA_SITE_KEY_RES,
-                "string",
-                context.packageName
-            )
-            if (resId != 0) {
-                val siteKey = context.getString(resId)
-                if (siteKey.isNotBlank()) {
-                    if (appCheckProviderInstalled.compareAndSet(false, true)) {
-                        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                            RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-                        )
-                        Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-                    }
-                } else {
-                    Log.e(TAG, "recaptcha_site_key resource string is blank.")
-                }
-            } else {
-                Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+                Log.i(TAG, "Firebase App Check configured with reCAPTCHA Enterprise (all build types).")
+            } catch (error: Exception) {
+                appCheckProviderInstalled.set(false)
+                throw error
             }
         }
-    } catch (e: Exception) {
-        Log.e(TAG, "Failed to initialize Firebase App Check", e)
+    } catch (error: Exception) {
+        Log.e(TAG, "Firebase App Check configuration failed. Check the Firebase app registration and reCAPTCHA key.", error)
     }
 }
 
@@ -91,12 +74,12 @@ suspend fun refreshAppCheckToken(forceRefresh: Boolean = true): Boolean {
                         Log.d(TAG, "App Check token refresh completed (ok=$ok).")
                         if (cont.isActive) cont.resume(ok)
                     }
-                    .addOnFailureListener { e ->
-                        Log.w(TAG, "App Check token refresh failed: ${e.message}", e)
+                    .addOnFailureListener { error ->
+                        Log.w(TAG, "App Check token refresh failed: ${error.message}", error)
                         if (cont.isActive) cont.resume(false)
                     }
-            }.onFailure { e ->
-                Log.w(TAG, "Unable to request App Check token refresh", e)
+            }.onFailure { error ->
+                Log.w(TAG, "Unable to request App Check token refresh", error)
                 if (cont.isActive) cont.resume(false)
             }
         }
