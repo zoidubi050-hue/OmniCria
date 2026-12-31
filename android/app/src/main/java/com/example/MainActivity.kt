@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.BuildConfig
 import com.example.ai.configureAppCheck
 import com.example.background.OmniCriaTaskCoordinator
+import com.example.diagnostics.StartupDiagnostics
 import com.example.ui.OmniCriaStudioScreen
 import com.example.ui.OmniCriaViewModel
 import com.example.ui.theme.OmniCriaTheme
@@ -42,18 +44,41 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        StartupDiagnostics.recordPreviousProcessExit(this)
+        StartupDiagnostics.markStartupStage(this, "activity_created")
+
         // Configure App Check before any UI, ViewModels, or Firebase AI operations.
-        val appCheckDebugToken = configureAppCheck(this, intent)
+        val appCheckDebugToken = runCatching {
+            configureAppCheck(this, intent)
+        }.onFailure {
+            StartupDiagnostics.recordNonFatal("firebase_app_check_init", it)
+        }.getOrNull()
+        StartupDiagnostics.markStartupStage(this, "app_check_initialized")
         val tokenAlreadyRegistered = getSharedPreferences(
             APPCHECK_SETUP_PREFS,
             Context.MODE_PRIVATE,
         ).getBoolean(APPCHECK_TOKEN_REGISTERED, false)
 
-        OmniCriaTaskCoordinator.init(applicationContext)
-        enableEdgeToEdge()
+        runCatching {
+            OmniCriaTaskCoordinator.init(applicationContext)
+        }.onFailure {
+            StartupDiagnostics.recordNonFatal("background_coordinator_init", it)
+        }
+        runCatching {
+            enableEdgeToEdge()
+        }.onFailure {
+            StartupDiagnostics.recordNonFatal("edge_to_edge_init", it)
+        }
+        StartupDiagnostics.markStartupStage(this, "pre_compose_ready")
 
         setContent {
             OmniCriaTheme(darkTheme = isSystemInDarkTheme()) {
+                LaunchedEffect(Unit) {
+                    StartupDiagnostics.markStartupStage(this@MainActivity, "compose_initialized")
+                }
+                val previousExitDiagnostic = remember {
+                    StartupDiagnostics.lastAbnormalExit(this@MainActivity)
+                }
                 var showAppCheckSetup by remember {
                     mutableStateOf(
                         BuildConfig.DEBUG &&
@@ -91,6 +116,12 @@ class MainActivity : ComponentActivity() {
                                     "O token fica salvo neste aparelho e continua igual após atualizar o APK. " +
                                         "Você só precisará registrar outro depois de limpar os dados ou reinstalar o app.",
                                 )
+                                if (!previousExitDiagnostic.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text("O Android detectou um encerramento anormal anterior:")
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(previousExitDiagnostic)
+                                }
                             }
                         },
                         confirmButton = {
@@ -133,6 +164,20 @@ class MainActivity : ComponentActivity() {
                                     },
                                 ) {
                                     Text("Abrir Firebase Console")
+                                }
+                                if (!previousExitDiagnostic.isNullOrBlank()) {
+                                    TextButton(
+                                        onClick = {
+                                            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
+                                                as ClipboardManager
+                                            clipboard.setPrimaryClip(
+                                                ClipData.newPlainText("OmniCria previous process exit", previousExitDiagnostic),
+                                            )
+                                            Toast.makeText(this@MainActivity, "Diagnóstico copiado", Toast.LENGTH_SHORT).show()
+                                        },
+                                    ) {
+                                        Text("Copiar diagnóstico")
+                                    }
                                 }
                                 TextButton(
                                     onClick = {
