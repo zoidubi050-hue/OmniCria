@@ -136,10 +136,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Smoke test MainActivity on Android 35 emulator
+      - name: Smoke test MainActivity on Android 13 and 15 emulators
+        strategy:
+          fail-fast: false
+          matrix:
+            api-level: [33, 35]
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: ${{ matrix.api-level }}
           target: google_apis
           arch: x86_64
           profile: pixel_2
@@ -150,8 +154,8 @@ jobs:
             ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
             test_status=$?
             mkdir -p ../test-artifacts
-            adb logcat -d -v threadtime > ../test-artifacts/emulator-logcat.txt
-            adb shell dumpsys activity exit-info com.aistudio.omnicria.qrwvkp > ../test-artifacts/exit-info.txt 2>&1 || true
+            adb logcat -d -v threadtime > ../test-artifacts/emulator-logcat-api-${{ matrix.api-level }}.txt
+            adb shell dumpsys activity exit-info com.aistudio.omnicria.qrwvkp > ../test-artifacts/exit-info-api-${{ matrix.api-level }}.txt 2>&1 || true
             exit "$test_status"
 
       - name: Upload startup test diagnostics
