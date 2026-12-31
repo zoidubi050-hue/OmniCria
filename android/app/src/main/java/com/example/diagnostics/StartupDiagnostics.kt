@@ -94,6 +94,16 @@ object StartupDiagnostics {
             append(time)
             append(" | última etapa registrada: ")
             append(previousStage)
+            if (exit.pss > 0L) {
+                append(" | memória PSS: ")
+                append(exit.pss)
+                append(" KB")
+            }
+            if (exit.rss > 0L) {
+                append(" | memória RSS: ")
+                append(exit.rss)
+                append(" KB")
+            }
             if (description.isNotBlank()) {
                 append(" | detalhe do Android: ")
                 append(description)
