@@ -66,7 +66,7 @@ class AiProvider(
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        http.newCall(request).execute().use { response ->
+        return http.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw providerError(response.code, body)
             val root = JSONObject(body)
@@ -112,7 +112,7 @@ class AiProvider(
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        http.newCall(request).execute().use { response ->
+        return http.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw providerError(response.code, body)
             val blocks = JSONObject(body).optJSONArray("content")
