@@ -4,6 +4,12 @@ import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.audio.AudioPlaybackController
+import com.example.audio.VoiceSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -47,4 +53,30 @@ class ExampleInstrumentedTest {
             }
         }
     }
+    /**
+     * Reproduces the teardown race: Android's TTS service may still be binding when the
+     * ViewModel is cleared. Releasing twice must stay safe, and a late onInit callback
+     * must not restart the controller after it has been released.
+     */
+    @Test
+    fun audioControllerCanBeReleasedWhileTtsIsInitializing() {
+        val appContext = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val controller = AudioPlaybackController(appContext, scope)
+
+        controller.toggleSpeakMessage(
+            messageId = 42L,
+            text = "Teste de inicializacao e encerramento do mecanismo de voz.",
+            voiceSettings = VoiceSettings(),
+        )
+        controller.release()
+        controller.release()
+
+        // Let the asynchronous TextToSpeech service callback arrive while the test thread sleeps.
+        SystemClock.sleep(1_500L)
+
+        assertFalse("Released audio controller must not report active playback", controller.state.value.isPlaying)
+        scope.cancel()
+    }
+
 }
