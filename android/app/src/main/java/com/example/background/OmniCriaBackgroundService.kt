@@ -13,6 +13,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.diagnostics.StartupDiagnostics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,33 +39,47 @@ class OmniCriaBackgroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        OmniCriaTaskCoordinator.init(applicationContext)
-        OmniCriaTaskCoordinator.ensureNotificationChannels(this)
+        runCatching {
+            OmniCriaTaskCoordinator.init(applicationContext)
+            OmniCriaTaskCoordinator.ensureNotificationChannels(this)
+        }.onFailure { error ->
+            Log.e(SERVICE_TAG, "Background service initialization failed.", error)
+            StartupDiagnostics.recordNonFatal("background_service_on_create", error)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_CANCEL_ALL -> {
-                OmniCriaTaskCoordinator.cancelAllTasks(timedOut = false)
+        return try {
+            when (intent?.action) {
+                ACTION_CANCEL_ALL -> {
+                    OmniCriaTaskCoordinator.cancelAllTasks(timedOut = false)
+                    shutdownService()
+                    return START_NOT_STICKY
+                }
+                ACTION_STOP -> {
+                    shutdownService()
+                    return START_NOT_STICKY
+                }
+            }
+
+            if (!OmniCriaTaskCoordinator.hasActiveTasks()) {
+                // Started without active work: stop promptly instead of keeping an empty service.
                 shutdownService()
                 return START_NOT_STICKY
             }
-            ACTION_STOP -> {
-                shutdownService()
-                return START_NOT_STICKY
+
+            promoteToForeground(OmniCriaTaskCoordinator.snapshot.value)
+            if (isInForeground) {
+                acquireWakeLockIfNeeded()
+                startObservingSnapshot()
             }
+            START_NOT_STICKY
+        } catch (error: Exception) {
+            Log.e(SERVICE_TAG, "Background service start failed; stopping service safely.", error)
+            StartupDiagnostics.recordNonFatal("background_service_on_start", error)
+            shutdownService(skipForegroundStop = true)
+            START_NOT_STICKY
         }
-
-        if (!OmniCriaTaskCoordinator.hasActiveTasks()) {
-            // Started without active work — immediately satisfy foreground contract and exit
-            shutdownService()
-            return START_NOT_STICKY
-        }
-
-        promoteToForeground(OmniCriaTaskCoordinator.snapshot.value)
-        acquireWakeLockIfNeeded()
-        startObservingSnapshot()
-        return START_NOT_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -77,18 +92,25 @@ class OmniCriaBackgroundService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         Log.w(SERVICE_TAG, "Foreground dataSync timeout reached; cancelling active tasks gracefully")
-        OmniCriaTaskCoordinator.cancelAllTasks(timedOut = true)
+        runCatching { OmniCriaTaskCoordinator.cancelAllTasks(timedOut = true) }
+            .onFailure {
+                Log.e(SERVICE_TAG, "Unable to cancel tasks after foreground-service timeout.", it)
+                StartupDiagnostics.recordNonFatal("background_service_timeout", it)
+            }
         shutdownService()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        collectorJob?.cancel()
+        runCatching { collectorJob?.cancel() }
+            .onFailure { StartupDiagnostics.recordNonFatal("background_service_cancel_collector", it) }
         collectorJob = null
-        releaseWakeLock()
-        OmniCriaTaskCoordinator.markServiceStopped()
-        serviceScope.cancel()
+        runCatching { releaseWakeLock() }
+            .onFailure { StartupDiagnostics.recordNonFatal("background_service_release_wakelock", it) }
+        runCatching { OmniCriaTaskCoordinator.markServiceStopped() }
+            .onFailure { StartupDiagnostics.recordNonFatal("background_service_mark_stopped", it) }
+        runCatching { serviceScope.cancel() }
         super.onDestroy()
     }
 
@@ -118,8 +140,8 @@ class OmniCriaBackgroundService : Service() {
 
     private fun promoteToForeground(snap: BackgroundTaskSnapshot) {
         if (isInForeground) return
-        val notification = buildNotification(snap)
         runCatching {
+            val notification = buildNotification(snap)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIF_ID_ACTIVE,
@@ -130,8 +152,9 @@ class OmniCriaBackgroundService : Service() {
                 startForeground(NOTIF_ID_ACTIVE, notification)
             }
             isInForeground = true
-        }.onFailure { err ->
-            Log.w(SERVICE_TAG, "Failed to promote service to foreground", err)
+        }.onFailure { error ->
+            Log.e(SERVICE_TAG, "Failed to promote service to foreground.", error)
+            StartupDiagnostics.recordNonFatal("background_service_promote_foreground", error)
             shutdownService(skipForegroundStop = true)
         }
     }
@@ -204,11 +227,14 @@ class OmniCriaBackgroundService : Service() {
     }
 
     private fun shutdownService(skipForegroundStop: Boolean = false) {
-        collectorJob?.cancel()
+        runCatching { collectorJob?.cancel() }
+            .onFailure { StartupDiagnostics.recordNonFatal("background_service_cancel_collector", it) }
         collectorJob = null
-        releaseWakeLock()
+        runCatching { releaseWakeLock() }
+            .onFailure { StartupDiagnostics.recordNonFatal("background_service_release_wakelock", it) }
+
         if (!skipForegroundStop && !isInForeground) {
-            // Satisfy the foreground service contract if Android launched us via startForegroundService
+            // If the OS started this as a foreground service, attempt to satisfy its contract.
             runCatching {
                 val notif = buildNotification(OmniCriaTaskCoordinator.snapshot.value)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -221,14 +247,21 @@ class OmniCriaBackgroundService : Service() {
                     startForeground(NOTIF_ID_ACTIVE, notif)
                 }
                 isInForeground = true
+            }.onFailure { error ->
+                Log.w(SERVICE_TAG, "Could not create foreground notification during shutdown.", error)
+                StartupDiagnostics.recordNonFatal("background_service_shutdown_notification", error)
             }
         }
+
         if (isInForeground) {
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                .onFailure { StartupDiagnostics.recordNonFatal("background_service_stop_foreground", it) }
             isInForeground = false
         }
-        OmniCriaTaskCoordinator.markServiceStopped()
+        runCatching { OmniCriaTaskCoordinator.markServiceStopped() }
+            .onFailure { StartupDiagnostics.recordNonFatal("background_service_mark_stopped", it) }
         runCatching { stopSelf() }
+            .onFailure { StartupDiagnostics.recordNonFatal("background_service_stop_self", it) }
     }
 
     companion object {
