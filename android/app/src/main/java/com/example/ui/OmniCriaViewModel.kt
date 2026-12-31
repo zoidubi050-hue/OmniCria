@@ -4568,8 +4568,23 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         super.onCleared()
-        fileSearchJob?.cancel()
-        apiServer.shutdown()
-        audioController.release()
+
+        runCatching { fileSearchJob?.cancel() }
+            .onFailure {
+                Log.w(TAG, "Unable to cancel file-search job during teardown.", it)
+                StartupDiagnostics.recordNonFatal("viewmodel_cancel_search_job", it)
+            }
+
+        runCatching { apiServer.shutdown() }
+            .onFailure {
+                Log.w(TAG, "Embedded API server shutdown failed during teardown.", it)
+                StartupDiagnostics.recordNonFatal("viewmodel_api_server_shutdown", it)
+            }
+
+        runCatching { audioController.release() }
+            .onFailure {
+                Log.w(TAG, "Audio controller shutdown failed during teardown.", it)
+                StartupDiagnostics.recordNonFatal("viewmodel_audio_shutdown", it)
+            }
     }
 }
