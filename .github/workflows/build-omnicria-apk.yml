@@ -191,6 +191,10 @@ jobs:
 
       - name: Launch app and run instrumentation tests
         uses: ReactiveCircus/android-emulator-runner@v2
+        env:
+          # The emulator-runner action starts QEMU with -accel off on hosted Linux.
+          # Explicitly pass the supported TCG override to the action process itself.
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: ${{ matrix.api-level }}
           target: google_apis
