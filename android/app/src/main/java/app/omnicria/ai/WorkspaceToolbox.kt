@@ -24,7 +24,12 @@ internal class WorkspaceToolbox {
     private var totalBytes = 0L
 
     fun handle(raw: String): WorkspaceStep {
-        val json = extractJson(raw) ?: return WorkspaceStep(recognized = false)
+        val jsonText = extractJson(raw) ?: return WorkspaceStep(recognized = false)
+        val json = try {
+            JSONObject(jsonText)
+        } catch (_: Exception) {
+            return WorkspaceStep(recognized = false)
+        }
         val action = json.optString("tool", json.optString("action", "")).trim().lowercase()
 
         if (action.isBlank()) {
