@@ -192,7 +192,7 @@ jobs:
           working-directory: android
           script: |
             set +e
-            ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
+            timeout --signal=TERM --kill-after=30s 12m ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
             test_status=$?
             mkdir -p ../test-artifacts
             adb logcat -d -v threadtime > ../test-artifacts/emulator-logcat-api-${{ matrix.api-level }}.txt
