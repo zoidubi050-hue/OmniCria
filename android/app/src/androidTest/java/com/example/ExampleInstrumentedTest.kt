@@ -1,5 +1,6 @@
 package com.example
 
+import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -19,15 +20,16 @@ class ExampleInstrumentedTest {
     }
 
     /**
-     * Exercises the real launcher Activity, Compose content, ViewModel creation and Activity
-     * recreation. This catches startup crashes that assembleDebug alone cannot detect.
+     * Launches the actual app Activity, lets startup work execute without blocking the main
+     * Looper on waitForIdleSync(), then verifies the Activity survives both startup and recreation.
+     * Compose may continuously schedule frame work, so waiting for a completely idle main Looper
+     * is not a reliable readiness signal.
      */
     @Test
     fun mainActivityStartsAndSurvivesRecreation() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            instrumentation.waitForIdleSync()
+            // Keep the application main thread free while startup coroutines and Compose settle.
+            SystemClock.sleep(2_000L)
 
             scenario.onActivity { activity ->
                 assertFalse("MainActivity finished during startup", activity.isFinishing)
@@ -36,7 +38,7 @@ class ExampleInstrumentedTest {
             }
 
             scenario.recreate()
-            instrumentation.waitForIdleSync()
+            SystemClock.sleep(2_000L)
 
             scenario.onActivity { activity ->
                 assertFalse("MainActivity finished after recreation", activity.isFinishing)
