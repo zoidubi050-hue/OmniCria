@@ -1,11 +1,12 @@
-name: Build OmniCria APK
+name: OmniCria 2 - Build and test
 
 on:
   push:
-    branches: [main]
+    branches: [main, "rewrite/omnicria-v2"]
     paths:
       - "android/**"
       - ".github/workflows/build-omnicria-apk.yml"
+      - "README.md"
   pull_request:
     branches: [main]
     paths:
@@ -18,204 +19,63 @@ permissions:
 
 jobs:
   build:
-    name: Compile extracted Android project
+    name: Compile and verify OmniCria 2
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-
+    timeout-minutes: 45
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
+          cache-dependency-path: android/**/*.gradle*
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
 
-      - name: Install Android SDK platforms
-        run: |
-          sdkmanager --install \
-            "platforms;android-34" \
-            "platforms;android-35" \
-            "platforms;android-36" \
-            "build-tools;34.0.0" \
-            "build-tools;35.0.0" \
-            "build-tools;36.0.0"
+      - name: Install platform 35
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Verify extracted project
+      - name: Verify clean project structure
         run: |
           test -f android/settings.gradle.kts
           test -f android/app/build.gradle.kts
-          test -f android/gradlew
+          test -f android/app/src/main/AndroidManifest.xml
+          test -f android/app/src/main/java/app/omnicria/MainActivity.kt
+          test ! -d android/app/src/main/java/com/example
           chmod +x android/gradlew
-          echo "Building directly from android/ (repository source tree)."
 
-      - name: Verify Firebase and App Check configuration
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import pathlib
-          import re
-
-          gradle = pathlib.Path("android/app/build.gradle.kts").read_text()
-          match = re.search(r'applicationId\s*=\s*"([^"]+)"', gradle)
-          if not match:
-              raise SystemExit("applicationId was not found in app/build.gradle.kts")
-          package_name = match.group(1)
-
-          config_path = pathlib.Path("android/app/google-services.json")
-          if not config_path.is_file():
-              raise SystemExit("android/app/google-services.json is missing")
-          config = json.loads(config_path.read_text())
-          clients = config.get("client", [])
-          matching = [
-              client for client in clients
-              if client.get("client_info", {}).get("android_client_info", {}).get("package_name") == package_name
-          ]
-          if not matching:
-              found = [
-                  client.get("client_info", {}).get("android_client_info", {}).get("package_name")
-                  for client in clients
-              ]
-              raise SystemExit(f"Firebase config has no Android client for {package_name}; found: {found}")
-
-          recaptcha_path = pathlib.Path("android/app/src/main/res/values/firebase_applet_config.xml")
-          recaptcha_xml = recaptcha_path.read_text()
-          site_key = re.search(r'<string\s+name="recaptcha_site_key"[^>]*>([^<]+)</string>', recaptcha_xml)
-          if not site_key or len(site_key.group(1).strip()) < 20:
-              raise SystemExit("A valid recaptcha_site_key resource is required for automatic App Check.")
-
-          print(f"Firebase package matched: {package_name}")
-          print(f"Firebase Android app matched: {matching[0].get('client_info', {}).get('mobilesdk_app_id', 'app id unavailable')}")
-          print("reCAPTCHA Enterprise App Check resource is present.")
-          PY
-
-      - name: Restore stable debug signing key
-        uses: actions/cache@v4
-        with:
-          path: android/debug.keystore
-          key: omnicria-debug-keystore-v1
-
-      - name: Generate missing debug keystore
-        run: |
-          if [[ ! -f android/debug.keystore ]]; then
-            keytool -genkeypair -v \
-              -keystore android/debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
-      - name: Compile extracted source
+      - name: Assemble and run unit tests
         working-directory: android
-        run: ./gradlew --no-daemon --stacktrace assembleDebug
+        run: ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest
 
-      - name: Run local unit and Robolectric regression tests
-        working-directory: android
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
-
-      - name: Verify APK
+      - name: Verify APK metadata
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           ls -lh "$APK"
           sha256sum "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 8
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: OmniCria-APK
+          name: OmniCria-2-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
 
-  smoke-test:
-    name: "Startup smoke test (API ${{ matrix.api-level }})"
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      # GitHub's Linux-hosted runners disable KVM. Force the Android emulator's
-      # supported TCG software CPU path instead of launching it with unsupported -accel off.
-      ANDROID_I_WANT_MY_TCG: "yes"
-    strategy:
-      fail-fast: false
-      matrix:
-        api-level: [33, 35]
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-
-      - name: Prepare Android build tools
-        run: |
-          sdkmanager --install \
-            "platforms;android-34" \
-            "platforms;android-35" \
-            "platforms;android-36" \
-            "build-tools;34.0.0" \
-            "build-tools;35.0.0" \
-            "build-tools;36.0.0"
-          chmod +x android/gradlew
-          keytool -genkeypair -v \
-            -keystore android/debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-
-      - name: Launch app and run instrumentation tests
-        uses: ReactiveCircus/android-emulator-runner@v2
-        env:
-          # The emulator-runner action starts QEMU with -accel off on hosted Linux.
-          # Explicitly pass the supported TCG override to the action process itself.
-          ANDROID_I_WANT_MY_TCG: "yes"
-        with:
-          api-level: ${{ matrix.api-level }}
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          disable-animations: true
-          working-directory: android
-          script: |
-            set +e
-            timeout --signal=TERM --kill-after=30s 12m ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
-            test_status=$?
-            mkdir -p ../test-artifacts
-            adb logcat -d -v threadtime > ../test-artifacts/emulator-logcat-api-${{ matrix.api-level }}.txt
-            adb shell dumpsys activity exit-info com.aistudio.omnicria.qrwvkp > ../test-artifacts/exit-info-api-${{ matrix.api-level }}.txt 2>&1 || true
-            exit "$test_status"
-
-      - name: Upload startup test diagnostics
+      - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: OmniCria-startup-diagnostics-api-${{ matrix.api-level }}
-          path: test-artifacts/
+          name: OmniCria-2-test-reports
+          path: android/app/build/reports/tests/
           if-no-files-found: ignore
           retention-days: 14

@@ -1,6 +1,0 @@
-{
-  "name": "OmniCria",
-  "description": "Estudio de IA generativa universal com Canvas interativo em tempo real, arte, codigo, traducao e audio local.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
