@@ -305,42 +305,69 @@ class AudioPlaybackController(
 
         if (tts == null) {
             pendingTtsRequest = Triple(messageId, cleanText, voiceSettings)
-            tts = TextToSpeech(appContext) { status ->
-                if (released) {
-                    pendingTtsRequest = null
-                    return@TextToSpeech
-                }
-                if (status == TextToSpeech.SUCCESS) {
-                    ttsReady = true
-                    runCatching {
-                        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) {}
-                            override fun onDone(utteranceId: String?) {
-                                _state.value = _state.value.copy(activeTtsMessageId = null, loadingVoiceMessageId = null)
-                            }
+            runCatching {
+                tts = TextToSpeech(appContext) { status ->
+                    if (released) {
+                        pendingTtsRequest = null
+                        return@TextToSpeech
+                    }
+                    if (status == TextToSpeech.SUCCESS) {
+                        ttsReady = true
+                        runCatching {
+                            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                                override fun onStart(utteranceId: String?) {}
+                                override fun onDone(utteranceId: String?) {
+                                    if (!released) {
+                                        _state.value = _state.value.copy(
+                                            activeTtsMessageId = null,
+                                            loadingVoiceMessageId = null,
+                                        )
+                                    }
+                                }
 
-                            @Deprecated("Deprecated in Java")
-                            override fun onError(utteranceId: String?) {
-                                _state.value = _state.value.copy(activeTtsMessageId = null, loadingVoiceMessageId = null)
-                            }
-                        })
-                    }.onFailure { error ->
-                        Log.w(TAG, "Unable to attach TTS progress listener.", error)
+                                @Deprecated("Deprecated in Java")
+                                override fun onError(utteranceId: String?) {
+                                    if (!released) {
+                                        _state.value = _state.value.copy(
+                                            activeTtsMessageId = null,
+                                            loadingVoiceMessageId = null,
+                                        )
+                                    }
+                                }
+                            })
+                        }.onFailure { error ->
+                            Log.w(TAG, "Unable to attach TTS progress listener.", error)
+                        }
+
+                        val req = pendingTtsRequest
+                        pendingTtsRequest = null
+                        if (req != null && !released) {
+                            applyBestFemalePtBrVoice(req.third)
+                            speakInternal(req.first, req.second, req.third)
+                        }
+                    } else {
+                        Log.w(TAG, "TextToSpeech init failed with status=$status")
+                        pendingTtsRequest = null
+                        runCatching { tts?.shutdown() }
+                        tts = null
+                        ttsReady = false
+                        if (!released) {
+                            _state.value = _state.value.copy(
+                                loadingVoiceMessageId = null,
+                                error = "O mecanismo de voz do Android não está disponível.",
+                            )
+                        }
                     }
-                    val req = pendingTtsRequest
-                    pendingTtsRequest = null
-                    if (req != null) {
-                        applyBestFemalePtBrVoice(req.third)
-                        speakInternal(req.first, req.second, req.third)
-                    }
-                } else {
-                    Log.w(TAG, "TextToSpeech init failed with status=$status")
-                    pendingTtsRequest = null
-                    runCatching { tts?.shutdown() }
-                    tts = null
-                    ttsReady = false
-                    _state.value = _state.value.copy(loadingVoiceMessageId = null)
                 }
+            }.onFailure { error ->
+                pendingTtsRequest = null
+                tts = null
+                ttsReady = false
+                Log.w(TAG, "Unable to create Android TextToSpeech engine.", error)
+                _state.value = _state.value.copy(
+                    loadingVoiceMessageId = null,
+                    error = "Não foi possível iniciar o mecanismo de voz deste aparelho.",
+                )
             }
         } else if (ttsReady) {
             applyBestFemalePtBrVoice(voiceSettings)
