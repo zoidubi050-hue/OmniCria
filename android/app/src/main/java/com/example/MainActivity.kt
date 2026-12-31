@@ -82,8 +82,7 @@ class MainActivity : ComponentActivity() {
                 var showAppCheckSetup by remember {
                     mutableStateOf(
                         BuildConfig.DEBUG &&
-                            !appCheckDebugToken.isNullOrBlank() &&
-                            !tokenAlreadyRegistered,
+                            (!tokenAlreadyRegistered || appCheckDebugToken.isNullOrBlank()),
                     )
                 }
 
@@ -91,106 +90,133 @@ class MainActivity : ComponentActivity() {
                 OmniCriaStudioScreen(
                     viewModel = viewModel,
                     onOpenAppCheckSetup = { showAppCheckSetup = true },
-                    showAppCheckSetupButton = BuildConfig.DEBUG && !appCheckDebugToken.isNullOrBlank(),
+                    showAppCheckSetupButton = BuildConfig.DEBUG,
                 )
 
                 val token = appCheckDebugToken
-                if (showAppCheckSetup && !token.isNullOrBlank()) {
+                if (showAppCheckSetup && BuildConfig.DEBUG) {
                     AlertDialog(
                         onDismissRequest = { showAppCheckSetup = false },
-                        title = { Text("Configurar Firebase App Check") },
+                        title = {
+                            Text(
+                                if (token.isNullOrBlank()) "Diagnóstico do OmniCria"
+                                else "Configurar Firebase App Check",
+                            )
+                        },
                         text = {
                             Column(modifier = Modifier.padding(top = 4.dp)) {
-                                Text(
-                                    "Copie este token e registre-o no Firebase Console em " +
-                                        "App Check > Apps > OmniCria > Gerenciar tokens de depuração.",
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text("Token de depuração deste dispositivo:")
-                                Spacer(modifier = Modifier.height(6.dp))
-                                SelectionContainer {
-                                    Text(token)
-                                }
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text(
-                                    "O token fica salvo neste aparelho e continua igual após atualizar o APK. " +
-                                        "Você só precisará registrar outro depois de limpar os dados ou reinstalar o app.",
-                                )
-                                if (!previousExitDiagnostic.isNullOrBlank()) {
+                                if (!token.isNullOrBlank()) {
+                                    Text(
+                                        "Copie este token e registre-o no Firebase Console em " +
+                                            "App Check > Apps > OmniCria > Gerenciar tokens de depuração.",
+                                    )
                                     Spacer(modifier = Modifier.height(12.dp))
+                                    Text("Token de depuração deste dispositivo:")
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    SelectionContainer { Text(token) }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        "O token fica salvo neste aparelho e continua igual após atualizar o APK. " +
+                                            "Você só precisará registrar outro depois de limpar os dados ou reinstalar o app.",
+                                    )
+                                } else {
+                                    Text(
+                                        "O token do Firebase App Check não ficou disponível nesta inicialização. " +
+                                            "O painel continua acessível para mostrar o último encerramento detectado.",
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+                                if (!previousExitDiagnostic.isNullOrBlank()) {
                                     Text("O Android detectou um encerramento anormal anterior:")
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(previousExitDiagnostic)
+                                } else {
+                                    Text("Nenhum encerramento anormal anterior foi identificado pelo Android.")
                                 }
                             }
                         },
                         confirmButton = {
                             Column {
-                                TextButton(
-                                    onClick = {
-                                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
-                                            as ClipboardManager
-                                        clipboard.setPrimaryClip(
-                                            ClipData.newPlainText(
-                                                "Firebase App Check debug token",
-                                                token,
-                                            ),
-                                        )
-                                        Toast.makeText(
-                                            this@MainActivity,
-                                            "Token copiado",
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    },
-                                ) {
-                                    Text("Copiar token")
-                                }
-                                TextButton(
-                                    onClick = {
-                                        runCatching {
-                                            startActivity(
-                                                Intent(
-                                                    Intent.ACTION_VIEW,
-                                                    Uri.parse(FIREBASE_APPCHECK_URL),
+                                if (!token.isNullOrBlank()) {
+                                    TextButton(
+                                        onClick = {
+                                            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
+                                                as ClipboardManager
+                                            clipboard.setPrimaryClip(
+                                                ClipData.newPlainText(
+                                                    "Firebase App Check debug token",
+                                                    token,
                                                 ),
                                             )
-                                        }.onFailure {
                                             Toast.makeText(
                                                 this@MainActivity,
-                                                "Não foi possível abrir o navegador.",
+                                                "Token copiado",
                                                 Toast.LENGTH_SHORT,
                                             ).show()
-                                        }
-                                    },
-                                ) {
-                                    Text("Abrir Firebase Console")
+                                        },
+                                    ) {
+                                        Text("Copiar token")
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            runCatching {
+                                                startActivity(
+                                                    Intent(
+                                                        Intent.ACTION_VIEW,
+                                                        Uri.parse(FIREBASE_APPCHECK_URL),
+                                                    ),
+                                                )
+                                            }.onFailure {
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "Não foi possível abrir o navegador.",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        },
+                                    ) {
+                                        Text("Abrir Firebase Console")
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            getSharedPreferences(
+                                                APPCHECK_SETUP_PREFS,
+                                                Context.MODE_PRIVATE,
+                                            ).edit()
+                                                .putBoolean(APPCHECK_TOKEN_REGISTERED, true)
+                                                .apply()
+                                            showAppCheckSetup = false
+                                        },
+                                    ) {
+                                        Text("Já registrei")
+                                    }
                                 }
+
                                 if (!previousExitDiagnostic.isNullOrBlank()) {
                                     TextButton(
                                         onClick = {
                                             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
                                                 as ClipboardManager
                                             clipboard.setPrimaryClip(
-                                                ClipData.newPlainText("OmniCria previous process exit", previousExitDiagnostic),
+                                                ClipData.newPlainText(
+                                                    "OmniCria previous process exit",
+                                                    previousExitDiagnostic,
+                                                ),
                                             )
-                                            Toast.makeText(this@MainActivity, "Diagnóstico copiado", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                "Diagnóstico copiado",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
                                         },
                                     ) {
                                         Text("Copiar diagnóstico")
                                     }
                                 }
-                                TextButton(
-                                    onClick = {
-                                        getSharedPreferences(
-                                            APPCHECK_SETUP_PREFS,
-                                            Context.MODE_PRIVATE,
-                                        ).edit()
-                                            .putBoolean(APPCHECK_TOKEN_REGISTERED, true)
-                                            .apply()
-                                        showAppCheckSetup = false
-                                    },
-                                ) {
-                                    Text("Já registrei")
+
+                                TextButton(onClick = { showAppCheckSetup = false }) {
+                                    Text("Fechar diagnóstico")
                                 }
                             }
                         },
