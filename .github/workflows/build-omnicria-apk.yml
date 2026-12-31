@@ -141,6 +141,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # GitHub's Linux-hosted runners disable KVM. Force the Android emulator's
+      # supported TCG software CPU path instead of launching it with unsupported -accel off.
+      ANDROID_I_WANT_MY_TCG: "yes"
     strategy:
       fail-fast: false
       matrix:
