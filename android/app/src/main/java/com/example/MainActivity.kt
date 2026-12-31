@@ -233,11 +233,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        StartupDiagnostics.markStartupStage(this, "activity_started")
         OmniCriaTaskCoordinator.setAppInForeground(true)
     }
 
     override fun onStop() {
+        StartupDiagnostics.markStartupStage(this, "activity_stopped")
         OmniCriaTaskCoordinator.setAppInForeground(false)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        StartupDiagnostics.markStartupStage(this, "activity_destroyed")
+        super.onDestroy()
     }
 }
