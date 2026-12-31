@@ -445,36 +445,51 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
      */
     private suspend fun resumePendingGenerationTasks() {
         val pending = runCatching { repository.getPendingGenerationTasks() }
-            .onFailure { Log.e(TAG, "Unable to load pending generation tasks", it) }
+            .onFailure {
+                Log.e(TAG, "Unable to load pending generation tasks", it)
+                StartupDiagnostics.recordNonFatal("load_pending_generation_tasks", it)
+            }
             .getOrDefault(emptyList())
 
         for (task in pending) {
             if (generationJobsBySession[task.sessionId]?.isActive == true) continue
-            val session = repository.getSessionById(task.sessionId)
-            if (session == null) {
-                repository.clearPendingGenerationTask(task.sessionId)
-                continue
-            }
 
-            val attachments = AttachmentRecord.deserializeList(task.attachmentsJson)
-            sessionTitlesById[task.sessionId] = session.title
-            _sessionGenerationStatuses.update { it - task.sessionId }
-            _activeSessionId.value = task.sessionId
-            _studioState.update {
-                it.copy(
-                    activeSessionId = task.sessionId,
-                    generationStatus = GenerationStatus.Idle,
-                    promptText = "",
+            try {
+                val session = repository.getSessionById(task.sessionId)
+                if (session == null) {
+                    repository.clearPendingGenerationTask(task.sessionId)
+                    continue
+                }
+
+                val attachments = AttachmentRecord.deserializeList(task.attachmentsJson)
+                sessionTitlesById[task.sessionId] = session.title
+                _sessionGenerationStatuses.update { it - task.sessionId }
+                _activeSessionId.value = task.sessionId
+                _studioState.update {
+                    it.copy(
+                        activeSessionId = task.sessionId,
+                        generationStatus = GenerationStatus.Idle,
+                        promptText = "",
+                    )
+                }
+
+                Log.i(TAG, "Resuming interrupted generation")
+                submitPrompt(
+                    overridePrompt = task.prompt,
+                    overrideAttachmentPath = task.attachmentPath,
+                    overrideAttachments = attachments,
+                    isRetry = true,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // One stale or malformed task must not cancel recovery or crash the Studio.
+                Log.e(TAG, "Unable to restore a pending generation task", error)
+                StartupDiagnostics.recordNonFatal("restore_pending_generation_task", error)
+                _events.tryEmit(
+                    "Uma tarefa interrompida não pôde ser restaurada. O conteúdo pendente foi preservado.",
                 )
             }
-
-            Log.i(TAG, "Resuming interrupted generation for session \${task.sessionId}")
-            submitPrompt(
-                overridePrompt = task.prompt,
-                overrideAttachmentPath = task.attachmentPath,
-                overrideAttachments = attachments,
-                isRetry = true,
-            )
         }
     }
 
