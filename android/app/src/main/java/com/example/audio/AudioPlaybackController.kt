@@ -53,6 +53,7 @@ class AudioPlaybackController(
     val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
 
     fun setVoiceLoading(messageId: Long?) {
+        if (released) return
         _state.value = _state.value.copy(loadingVoiceMessageId = messageId, error = null)
     }
 
@@ -62,6 +63,7 @@ class AudioPlaybackController(
     }
 
     fun stopMessageSpeech(messageId: Long? = null) {
+        if (released) return
         val s = _state.value
         if (messageId == null || s.activeTtsMessageId == messageId || s.loadingVoiceMessageId == messageId) {
             stopTts()
@@ -130,6 +132,7 @@ class AudioPlaybackController(
         speed: Float,
         pitch: Float,
     ) {
+        if (released) return
         stopTts()
         releaseMediaPlayer()
         activeVoiceCacheKey = cacheKey
@@ -176,7 +179,9 @@ class AudioPlaybackController(
                 }
             }
             writeResult.onSuccess {
-                if (_state.value.loadingVoiceMessageId == messageId || _state.value.activeTtsMessageId == messageId) {
+                if (!released &&
+                    (_state.value.loadingVoiceMessageId == messageId || _state.value.activeTtsMessageId == messageId)
+                ) {
                     playCachedVoiceFile(messageId, cacheKey, outFile, speed, pitch)
                 }
             }.onFailure { err ->
@@ -307,17 +312,21 @@ class AudioPlaybackController(
                 }
                 if (status == TextToSpeech.SUCCESS) {
                     ttsReady = true
-                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {}
-                        override fun onDone(utteranceId: String?) {
-                            _state.value = _state.value.copy(activeTtsMessageId = null, loadingVoiceMessageId = null)
-                        }
+                    runCatching {
+                        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {}
+                            override fun onDone(utteranceId: String?) {
+                                _state.value = _state.value.copy(activeTtsMessageId = null, loadingVoiceMessageId = null)
+                            }
 
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            _state.value = _state.value.copy(activeTtsMessageId = null, loadingVoiceMessageId = null)
-                        }
-                    })
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                _state.value = _state.value.copy(activeTtsMessageId = null, loadingVoiceMessageId = null)
+                            }
+                        })
+                    }.onFailure { error ->
+                        Log.w(TAG, "Unable to attach TTS progress listener.", error)
+                    }
                     val req = pendingTtsRequest
                     pendingTtsRequest = null
                     if (req != null) {
