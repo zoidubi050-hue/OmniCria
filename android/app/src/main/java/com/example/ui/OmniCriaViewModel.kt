@@ -51,6 +51,7 @@ import com.example.audio.AudioPlaybackState
 import com.example.audio.VoicePreferencesStore
 import com.example.audio.VoiceSettings
 import com.example.background.OmniCriaTaskCoordinator
+import com.example.diagnostics.StartupDiagnostics
 import com.example.data.AdaptivePolicyEntity
 import com.example.data.ApiKeyEntity
 import com.example.data.ApiRequestLogEntity
@@ -387,8 +388,17 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
 
     init {
         OmniCriaTaskCoordinator.init(application)
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            apiServer.start()
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                apiServer.start()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // The embedded developer API is optional. A port/network failure must not
+                // take down the Studio UI or its ViewModel during startup.
+                Log.e(TAG, "Embedded API server failed to start; Studio remains available.", error)
+                StartupDiagnostics.recordNonFatal("embedded_api_server_start", error)
+            }
         }
     }
 
