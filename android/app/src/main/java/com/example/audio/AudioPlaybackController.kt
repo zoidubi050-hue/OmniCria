@@ -47,6 +47,7 @@ class AudioPlaybackController(
     private var ttsReady = false
     private var pendingTtsRequest: Triple<Long, String, VoiceSettings>? = null
     private var activeVoiceCacheKey: String? = null
+    @Volatile private var released: Boolean = false
 
     private val _state = MutableStateFlow(AudioPlaybackState())
     val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
@@ -77,6 +78,7 @@ class AudioPlaybackController(
     }
 
     fun togglePlayFile(path: String) {
+        if (released) return
         stopTts()
         activeVoiceCacheKey = null
         val current = _state.value
@@ -148,6 +150,7 @@ class AudioPlaybackController(
         speed: Float,
         pitch: Float,
     ) {
+        if (released) return
         val lowerMime = mimeType.lowercase()
         val (ext, normalizedBytes) = when {
             lowerMime.contains("mpeg") || lowerMime.contains("mp3") -> ".mp3" to bytes
@@ -282,6 +285,7 @@ class AudioPlaybackController(
         text: String,
         voiceSettings: VoiceSettings = VoiceSettings(),
     ) {
+        if (released) return
         if (_state.value.activeTtsMessageId == messageId) {
             stopMessageSpeech(messageId)
             return
@@ -297,6 +301,10 @@ class AudioPlaybackController(
         if (tts == null) {
             pendingTtsRequest = Triple(messageId, cleanText, voiceSettings)
             tts = TextToSpeech(appContext) { status ->
+                if (released) {
+                    pendingTtsRequest = null
+                    return@TextToSpeech
+                }
                 if (status == TextToSpeech.SUCCESS) {
                     ttsReady = true
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -335,15 +343,15 @@ class AudioPlaybackController(
 
     private fun applyBestFemalePtBrVoice(settings: VoiceSettings) {
         val engine = tts ?: return
-        engine.language = Locale("pt", "BR")
         runCatching {
+            engine.language = Locale("pt", "BR")
             val ptVoices = engine.voices.orEmpty().filter {
                 it.locale.language.equals("pt", ignoreCase = true)
             }
-            val femaleCandidate = ptVoices.sortedByDescending { v ->
+            val femaleCandidate = ptVoices.sortedByDescending { voice ->
                 var score = 0
-                val name = v.name.lowercase()
-                if (v.locale.country.equals("BR", ignoreCase = true)) score += 30
+                val name = voice.name.lowercase()
+                if (voice.locale.country.equals("BR", ignoreCase = true)) score += 30
                 if (name.contains("female") || name.contains("fem") || name.contains("maria") ||
                     name.contains("vitoria") || name.contains("camila") || name.contains("ptb") ||
                     name.contains("pt-br-x-ptd") || name.contains("pt-br-x-pte")
@@ -351,15 +359,18 @@ class AudioPlaybackController(
                     score += 50
                 }
                 if (name.contains("male") && !name.contains("female")) score -= 40
-                if (!v.isNetworkConnectionRequired) score += 10
+                if (!voice.isNetworkConnectionRequired) score += 10
                 score
             }.firstOrNull()
-            if (femaleCandidate != null) {
-                engine.voice = femaleCandidate
-            }
+
+            if (femaleCandidate != null) engine.voice = femaleCandidate
+            engine.setSpeechRate(settings.speed.coerceIn(0.7f, 1.5f))
+            engine.setPitch(settings.pitch.coerceIn(0.85f, 1.20f))
+        }.onFailure { error ->
+            // TTS engines can disconnect while Android is tearing down the Activity.
+            // Voice configuration is optional and must never crash the Studio.
+            Log.w(TAG, "Unable to configure the selected TTS voice; keeping engine defaults.", error)
         }
-        engine.setSpeechRate(settings.speed.coerceIn(0.7f, 1.5f))
-        engine.setPitch(settings.pitch.coerceIn(0.85f, 1.20f))
     }
 
     private fun speakInternal(messageId: Long, text: String, settings: VoiceSettings) {
@@ -434,12 +445,26 @@ class AudioPlaybackController(
             .forEach { runCatching { it.delete() } }
     }
 
+    @Synchronized
     fun release() {
+        if (released) return
+        released = true
+        pendingTtsRequest = null
+        activeVoiceCacheKey = null
+
+        // Clear references before invoking platform APIs. Their Binder-backed implementations
+        // may throw when the audio/TTS service has already died or is being shut down.
         releaseMediaPlayer()
-        tts?.stop()
-        tts?.shutdown()
+        val oldTts = tts
         tts = null
         ttsReady = false
+
+        runCatching { oldTts?.stop() }
+            .onFailure { Log.w(TAG, "TextToSpeech stop failed during release.", it) }
+        runCatching { oldTts?.shutdown() }
+            .onFailure { Log.w(TAG, "TextToSpeech shutdown failed during release.", it) }
+
+        _state.value = AudioPlaybackState()
     }
 
     companion object {
