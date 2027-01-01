@@ -80,7 +80,7 @@ class ApiKeyStore(context: Context) {
 
     private fun persist(records: List<ApiKeyRecord>) {
         val array = JSONArray()
-        records.takeLast(MAX_STORED_KEYS).forEach { item ->
+        records.sortedByDescending { it.createdAt }.take(MAX_STORED_KEYS).forEach { item ->
             array.put(
                 JSONObject()
                     .put("id", item.id)

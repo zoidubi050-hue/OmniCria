@@ -32,6 +32,24 @@ class OmniCriaLocalApiInstrumentedTest {
     }
 
     @Test
+    fun revokingOneTokenKeepsOtherTokensValid() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("omnicria_api_keys_v2", Context.MODE_PRIVATE).edit().clear().commit()
+        val store = ApiKeyStore(context)
+
+        val (first, firstSecret) = store.create("first")
+        val (second, secondSecret) = store.create("second")
+        store.revoke(first.id)
+
+        val records = store.list()
+        assertEquals(2, records.size)
+        assertTrue(records.first { it.id == first.id }.revoked)
+        assertTrue(!records.first { it.id == second.id }.revoked)
+        assertEquals(null, store.authenticate(firstSecret))
+        assertEquals(second.id, store.authenticate(secondSecret)?.id)
+    }
+
+    @Test
     fun apiAuthenticatesTokensAndGeneratesWithTheConfiguredAgent() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("omnicria_api_keys_v2", Context.MODE_PRIVATE).edit().clear().commit()

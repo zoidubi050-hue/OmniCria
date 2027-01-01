@@ -40,7 +40,7 @@ class ApiRequestLogStore(context: Context) {
             status = status,
             durationMs = durationMs.coerceAtLeast(0),
             createdAt = System.currentTimeMillis(),
-        )).takeLast(MAX_LOGS)
+        )).sortedByDescending { it.createdAt }.take(MAX_LOGS)
         persist(next)
     }
 
