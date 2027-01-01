@@ -2,7 +2,7 @@ name: OmniCria 2 - Android 13 startup smoke test
 
 on:
   push:
-    branches: ["rewrite/omnicria-v2"]
+    branches: ["main", "rewrite/omnicria-v2"]
     paths:
       - "android/**"
       - ".github/workflows/omnicria-v2-android13-smoke.yml"

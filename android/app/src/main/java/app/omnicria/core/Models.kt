@@ -55,4 +55,4 @@ data class ProjectSummary(
     val directory: String,
 )
 
-enum class MainTab { CHAT, PROJECTS, MEMORY }
+enum class MainTab { CHAT, PROJECTS, MEMORY, API }

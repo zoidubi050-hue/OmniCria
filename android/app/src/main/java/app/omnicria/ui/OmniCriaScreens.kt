@@ -1,5 +1,8 @@
 package app.omnicria.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,6 +51,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,6 +69,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.omnicria.api.ApiKeyRecord
+import app.omnicria.api.ApiRequestLog
+import app.omnicria.api.LocalApiUiState
 import app.omnicria.core.ChatMessage
 import app.omnicria.core.MainTab
 import app.omnicria.core.MessageRole
@@ -121,6 +128,12 @@ fun OmniCriaRoot(vm: OmniCriaViewModel = viewModel()) {
                     icon = { Icon(Icons.Default.Bookmarks, contentDescription = null) },
                     label = { Text("Memória") },
                 )
+                NavigationBarItem(
+                    selected = state.tab == MainTab.API,
+                    onClick = { vm.refreshApiData(); vm.setTab(MainTab.API) },
+                    icon = { Text("API", fontWeight = FontWeight.Bold) },
+                    label = { Text("API") },
+                )
             }
         },
     ) { innerPadding ->
@@ -168,6 +181,18 @@ fun OmniCriaRoot(vm: OmniCriaViewModel = viewModel()) {
                     memories = state.memories,
                     onAdd = vm::addMemory,
                     onRemove = vm::removeMemory,
+                )
+                MainTab.API -> LocalApiScreen(
+                    api = state.api,
+                    onStart = vm::startLocalApi,
+                    onStop = vm::stopLocalApi,
+                    onCreateKey = vm::createApiKey,
+                    onDismissSecret = vm::dismissCreatedApiKey,
+                    onRevokeKey = vm::revokeApiKey,
+                    onClearLogs = vm::clearApiLogs,
+                    onRefresh = vm::refreshApiData,
+                    onTestHealth = vm::testApiHealth,
+                    onTestGenerate = vm::testApiGenerate,
                 )
             }
         }
@@ -492,4 +517,288 @@ private fun ProviderSettingsDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
+}
+
+
+@Composable
+private fun LocalApiScreen(
+    api: LocalApiUiState,
+    onStart: (Int, Boolean) -> Unit,
+    onStop: () -> Unit,
+    onCreateKey: (String) -> Unit,
+    onDismissSecret: () -> Unit,
+    onRevokeKey: (String) -> Unit,
+    onClearLogs: () -> Unit,
+    onRefresh: () -> Unit,
+    onTestHealth: () -> Unit,
+    onTestGenerate: (String, String) -> Unit,
+) {
+    val context = LocalContext.current
+    var portText by remember(api.settings.port) { mutableStateOf(api.settings.port.toString()) }
+    var allowLan by remember(api.settings.allowLan) { mutableStateOf(api.settings.allowLan) }
+    var keyLabel by remember { mutableStateOf("Meu aplicativo") }
+    var testerKey by remember { mutableStateOf("") }
+    var testerPrompt by remember { mutableStateOf("Resuma em uma frase o que a API do OmniCria faz.") }
+
+    fun copy(value: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("OmniCria API", value))
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("API própria do OmniCria", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Seu aplicativo pode enviar pedidos ao OmniCria pela rede local, usando uma chave criada aqui.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (api.isRunning) "Servidor ativo" else "Servidor desligado",
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f))
+                        Surface(
+                            color = if (api.isRunning) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                            shape = CircleShape,
+                        ) {
+                            Text(if (api.isRunning) "ONLINE" else "OFFLINE",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    Text(api.statusMessage, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(
+                        value = portText,
+                        onValueChange = { if (it.length <= 5 && it.all(Char::isDigit)) portText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Porta") },
+                        singleLine = true,
+                        enabled = !api.isRunning,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Permitir acesso pela rede Wi-Fi", fontWeight = FontWeight.Medium)
+                            Text("Outros aparelhos na mesma rede poderão chamar a API.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = allowLan,
+                            onCheckedChange = { allowLan = it },
+                            enabled = !api.isRunning,
+                        )
+                    }
+                    if (allowLan) {
+                        Text("Acesso LAN usa HTTP sem TLS. Use somente em uma rede confiável, mantenha a chave privada e desligue esta opção em Wi-Fi público.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (api.isRunning) {
+                        Text(api.baseUrl, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { copy(api.baseUrl) }) { Text("Copiar endereço") }
+                            Button(onClick = onStop) { Text("Desligar API") }
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                val port = portText.toIntOrNull()
+                                if (port != null && port in 1024..65535) onStart(port, allowLan)
+                            },
+                            enabled = (portText.toIntOrNull() ?: 0) in 1024..65535,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Iniciar API do OmniCria") }
+                    }
+                    if (api.error != null) Text(api.error, color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        item {
+            Text("Chaves de acesso", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Crie uma chave para cada aplicativo que for conectar. A chave completa aparece uma única vez.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = keyLabel,
+                    onValueChange = { keyLabel = it.take(50) },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Nome da chave") },
+                    singleLine = true,
+                )
+                Button(onClick = { onCreateKey(keyLabel) }, enabled = keyLabel.isNotBlank()) {
+                    Text("Criar")
+                }
+            }
+        }
+
+        if (api.keys.isEmpty()) {
+            item { Text("Nenhuma chave criada.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        } else {
+            items(api.keys, key = { it.id }) { key ->
+                ApiKeyCard(key, onRevokeKey)
+            }
+        }
+
+        item {
+            Text("Endpoints e documentação", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("GET /v1/health", fontWeight = FontWeight.SemiBold)
+                    Text("Verifica se o servidor está online. Não exige chave.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("GET /v1/models", fontWeight = FontWeight.SemiBold)
+                    Text("Lista o modelo configurado. Exige Bearer token.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("POST /v1/generate", fontWeight = FontWeight.SemiBold)
+                    Text("Gera uma resposta ou um projeto com arquivos. Exige Bearer token.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("POST /v1/chat/completions", fontWeight = FontWeight.SemiBold)
+                    Text("Formato básico compatível com clientes OpenAI.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("GET /docs  ·  GET /openapi.json", fontWeight = FontWeight.SemiBold)
+                    Text("Documentação HTML e especificação OpenAPI.",
+                        style = MaterialTheme.typography.bodySmall)
+                    val curl = """curl -X POST ${api.baseUrl}/v1/generate \
+  -H "Authorization: Bearer oc_live_SUA_CHAVE" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"Crie um aplicativo de tarefas"}'"""
+                    Text(curl, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { copy(curl) }) { Text("Copiar exemplo cURL") }
+                        TextButton(onClick = { copy("${api.baseUrl}/docs") }) { Text("Copiar docs") }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("Testar API ao vivo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onTestHealth, enabled = api.isRunning && !api.isTesting) {
+                        Text("Testar GET /v1/health")
+                    }
+                    OutlinedTextField(
+                        value = testerKey,
+                        onValueChange = { testerKey = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Chave oc_live_") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = testerPrompt,
+                        onValueChange = { testerPrompt = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Prompt para POST /v1/generate") },
+                        minLines = 2,
+                        maxLines = 4,
+                    )
+                    Button(
+                        onClick = { onTestGenerate(testerPrompt, testerKey) },
+                        enabled = api.isRunning && !api.isTesting && testerPrompt.isNotBlank() && testerKey.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (api.isTesting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Text("Testar geração pela própria API")
+                    }
+                    if (api.testerResult.isNotBlank()) {
+                        SelectionText(api.testerResult)
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Log de requisições", style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onRefresh) { Text("Atualizar") }
+                TextButton(onClick = onClearLogs) { Text("Limpar") }
+            }
+        }
+        if (api.recentLogs.isEmpty()) {
+            item { Text("Nenhuma chamada registrada.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        } else {
+            items(api.recentLogs, key = { it.id }) { log -> ApiLogRow(log) }
+        }
+    }
+
+    if (api.justCreatedSecret != null) {
+        AlertDialog(
+            onDismissRequest = onDismissSecret,
+            title = { Text("Guarde sua chave da API") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Esta é a única vez que a chave completa será exibida. Copie-a agora e não compartilhe em lugares públicos.")
+                    SelectionText(api.justCreatedSecret.orEmpty())
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { copy(api.justCreatedSecret.orEmpty()); onDismissSecret() }) { Text("Copiar e fechar") }
+                    TextButton(onClick = onDismissSecret) { Text("Fechar") }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ApiKeyCard(key: ApiKeyRecord, onRevoke: (String) -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(key.label, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "${if (key.revoked) "Revogada" else "Ativa"} · ${key.requestCount} chamadas",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (key.revoked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text("Criada em ${DateFormat.getDateTimeInstance().format(Date(key.createdAt))}",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (!key.revoked) TextButton(onClick = { onRevoke(key.id) }) { Text("Revogar") }
+        }
+    }
+}
+
+@Composable
+private fun ApiLogRow(log: ApiRequestLog) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(log.status.toString(), fontWeight = FontWeight.Bold,
+            color = if (log.status in 200..299) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+        Column(Modifier.weight(1f)) {
+            Text("${log.method} ${log.path}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+            Text(DateFormat.getTimeInstance().format(Date(log.createdAt)),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("${log.durationMs} ms", style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SelectionText(value: String) {
+    androidx.compose.foundation.text.selection.SelectionContainer {
+        Text(value, style = MaterialTheme.typography.bodySmall)
+    }
 }
