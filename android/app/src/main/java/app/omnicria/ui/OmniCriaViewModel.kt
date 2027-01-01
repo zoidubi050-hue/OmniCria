@@ -88,6 +88,15 @@ class OmniCriaViewModel(application: Application) : AndroidViewModel(application
     )
     val state: StateFlow<OmniCriaUiState> = _state.asStateFlow()
 
+    init {
+        // The integrated API is available whenever OmniCria is open. The saved default is
+        // loopback-only; LAN listening is enabled only after the user explicitly opts in.
+        val savedApiSettings = _state.value.api.settings
+        viewModelScope.launch(Dispatchers.IO) {
+            startLocalApi(savedApiSettings.port, savedApiSettings.allowLan)
+        }
+    }
+
     fun setTab(tab: MainTab) { _state.value = _state.value.copy(tab = tab) }
     fun updatePrompt(value: String) { _state.value = _state.value.copy(prompt = value) }
     fun openSettings() { _state.value = _state.value.copy(settingsOpen = true, error = null) }
